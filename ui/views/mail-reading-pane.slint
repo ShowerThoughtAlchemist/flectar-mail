@@ -520,7 +520,28 @@ component ThreadMessageHeader inherits Rectangle {
         }
     }
 
-    Avatar {
+    // Whether a point of the header is on the sender: their picture, or the
+    // name as far as it reaches.
+    pure function on-sender(x: length, y: length) -> bool {
+        let on-avatar = root.show-avatar
+            && x >= sender-avatar.x && x < sender-avatar.x + sender-avatar.width
+            && y >= sender-avatar.y && y < sender-avatar.y + sender-avatar.height;
+        let on-name = x >= sender-label.x && x < sender-label.x + min(sender-label.preferred-width, sender-label.width)
+            && y >= sender-label.y && y < sender-label.y + sender-label.height;
+        return on-avatar || on-name;
+    }
+
+    // The open message's sender menu, under their name.
+    function open-sender-menu(keyboard: bool) {
+        address-menu.open-below(
+            sender-label.absolute-position.x,
+            sender-label.absolute-position.y,
+            min(sender-label.preferred-width, sender-label.width),
+            sender-label.height,
+            keyboard);
+    }
+
+    sender-avatar := Avatar {
         visible: root.show-avatar;
         x: 16px;
         y: (parent.height - self.height) / 2;
@@ -636,6 +657,12 @@ component ThreadMessageHeader inherits Rectangle {
                 root.address-long-pressed = false;
                 return;
             }
+            // On the open message, the sender's picture and name open their
+            // menu, and the rest of the header its details.
+            if root.selected && root.address != "" && root.on-sender(self.mouse-x, self.mouse-y) {
+                root.open-sender-menu(false);
+                return;
+            }
             if root.thread-interactive || root.selected {
                 root.activate();
             }
@@ -662,13 +689,35 @@ component ThreadMessageHeader inherits Rectangle {
         }
     }
 
+    // Screen readers reach the open message's sender menu from the name,
+    // as a click on it does.
+    if root.selected && root.address != "" : Rectangle {
+        x: sender-label.x;
+        y: sender-label.y;
+        width: min(sender-label.preferred-width, sender-label.width);
+        height: sender-label.height;
+        accessible-role: button;
+        accessible-label: @tr("Actions for {}", sender-label.text);
+        accessible-action-default => { root.open-sender-menu(true); }
+    }
+
     address-menu := PopupMenu {
         label: root.address;
         entries: [
-            { id: "address", title: @tr("Copy email address") },
-            { id: "mailbox", title: @tr("Copy name and email address") },
+            // The open message's sender, whom SenderContact is about.
+            { id: "contact", title: SenderContact.saved ? @tr("Open in contacts") : @tr("Add to contacts"), hidden: !root.selected || !SenderContact.available },
+            { id: "address", title: @tr("Copy email address"), group: 1 },
+            { id: "mailbox", title: @tr("Copy name and email address"), group: 1 },
         ];
         activated(id, index) => {
+            if id == "contact" {
+                if SenderContact.saved {
+                    SenderContact.open();
+                } else {
+                    SenderContact.add();
+                }
+                return;
+            }
             root.copy-text(id == "address" ? root.address : EmailReader.mailbox-text(root.sender, root.address));
         }
     }
