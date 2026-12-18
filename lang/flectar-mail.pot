@@ -179,6 +179,7 @@ msgid "Sync {}"
 msgstr ""
 
 #: ui/address-books.slint
+#: ui/views/mail-reading-pane.slint
 msgid "Actions for {}"
 msgstr ""
 
@@ -2426,6 +2427,10 @@ msgstr ""
 
 #: ui/app.slint
 msgid "Saved to contacts."
+msgstr ""
+
+#: ui/app.slint
+msgid "Save or close the contact you're editing first."
 msgstr ""
 
 #: ui/app.slint
@@ -15014,6 +15019,16 @@ msgstr ""
 msgid "to {}"
 msgstr ""
 
+#. The open message's sender, whom SenderContact is about.
+#: ui/views/mail-reading-pane.slint
+msgid "Open in contacts"
+msgstr ""
+
+#. The open message's sender, whom SenderContact is about.
+#: ui/views/mail-reading-pane.slint
+msgid "Add to contacts"
+msgstr ""
+
 #: ui/views/mail-reading-pane.slint
 msgid "Copy email address"
 msgstr ""
@@ -15121,6 +15136,14 @@ msgstr ""
 
 #: ui/views/mail-reading-pane.slint
 msgid "Unsubscribe…"
+msgstr ""
+
+#: ui/views/mail-reading-pane.slint
+msgid "Open sender in contacts"
+msgstr ""
+
+#: ui/views/mail-reading-pane.slint
+msgid "Add sender to contacts"
 msgstr ""
 
 #: ui/views/mail-reading-pane.slint
