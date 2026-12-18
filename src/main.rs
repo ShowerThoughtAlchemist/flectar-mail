@@ -160,6 +160,7 @@ mod rendering_report;
 mod retained_model;
 mod rich_compose;
 mod saved_searches;
+mod sender_contact;
 mod sender_picker;
 mod server_search;
 mod settings_controller;
@@ -2836,6 +2837,62 @@ pub fn run(platform: PlatformContext) -> Result<(), Box<dyn std::error::Error>> 
         apply_contact_directory(&app, &contacts_for_select);
     });
 
+    // A message's sender menu opens their contact. Contacts searches for
+    // the address, so the contact is listed wherever it sorts, and shows it
+    // once it is there.
+    let app_weak = app.as_weak();
+    let contacts_for_show = Rc::clone(&contact_state);
+    let inbox_for_contact_show = Rc::clone(&state);
+    let runtime_for_contact_show = runtime.clone();
+    let contact_load_tx_for_show = contact_load_tx.clone();
+    let contact_load_generation_for_show = Rc::clone(&contact_load_generation);
+    let contacts_loading_for_show = Rc::clone(&contacts_loading);
+    app.on_show_contact(move |id, address| {
+        let Some(app) = app_weak.upgrade() else {
+            return;
+        };
+        // A contact being written stays as it is.
+        if contacts::has_unsaved_edits(&app, &contacts_for_show.borrow()) {
+            app.set_active_view("contacts".into());
+            undo::tell(
+                &app,
+                UiMessage::plain("Save or close the contact you're editing first."),
+            );
+            return;
+        }
+        let Some(core) = inbox_for_contact_show.borrow().core.clone() else {
+            return;
+        };
+        let (scope, query, generation) = {
+            let mut directory = contacts_for_show.borrow_mut();
+            directory.scope = "All contacts".to_owned();
+            directory.query = address.to_string();
+            directory.begin_core_query();
+            let generation = contact_load_generation_for_show.get().wrapping_add(1);
+            contact_load_generation_for_show.set(generation);
+            (directory.scope.clone(), directory.query.clone(), generation)
+        };
+        // Showing Contacts loads nothing more while this page loads.
+        contacts_loading_for_show.set(true);
+        app.set_contact_loading_more(true);
+        app.set_contact_save_status(UiMessage::plain("Loading contacts…"));
+        apply_contact_directory(&app, &contacts_for_show);
+        // The page selects the contact when it comes.
+        contacts_for_show.borrow_mut().selected_id = Some(i64::from(id));
+        spawn_contact_page(
+            &runtime_for_contact_show,
+            core,
+            contact_load_tx_for_show.clone(),
+            scope,
+            query,
+            None,
+            generation,
+        );
+        // On phones it opens on the contact rather than the list.
+        app.set_contacts_detail_visible(true);
+        app.set_active_view("contacts".into());
+    });
+
     let app_weak = app.as_weak();
     let contacts_for_search = Rc::clone(&contact_state);
     let inbox_for_contact_search = Rc::clone(&state);
@@ -5182,6 +5239,9 @@ pub fn run(platform: PlatformContext) -> Result<(), Box<dyn std::error::Error>> 
             {
                 apply_calendar(&app, &calendar, today);
             }
+        }
+        if pending.contacts_changed {
+            sender_contact::refresh();
         }
         if pending.contacts_changed
             && let Some(app) = mail_update_app.upgrade()
@@ -7633,6 +7693,7 @@ pub fn run(platform: PlatformContext) -> Result<(), Box<dyn std::error::Error>> 
     ai_features::install(&app, &state, &runtime);
     network::install(&app, &state, &runtime);
     block_sender::install(&app, &state, &runtime);
+    sender_contact::install(&app, &state, &runtime);
     saved_searches::install(&app, &state, &runtime);
     sidebar_views::install(&app, &state, &runtime);
     server_search::install(&app, &state, &runtime);

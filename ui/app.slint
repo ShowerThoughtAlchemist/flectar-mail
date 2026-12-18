@@ -38,6 +38,7 @@ export { Notice } from "notice.slint";
 export { Unsubscribe } from "unsubscribe.slint";
 export { AccountDiscovery, DavLookup } from "account-discovery.slint";
 export { BlockSender } from "block-sender.slint";
+export { SenderContact } from "sender-contact.slint";
 export { ContactImport } from "contact-import.slint";
 export { MailRules, RuleActionRow, RuleConditionRow, RuleRow } from "rules.slint";
 import { MailRules } from "rules.slint";
@@ -743,6 +744,7 @@ export global I18n {
         if (key == "Could not save contact: {}") { return @tr("Could not save contact: {}", argument); }
         if (key == "Contact saved.") { return @tr("Contact saved."); }
         if (key == "Saved to contacts.") { return @tr("Saved to contacts."); }
+        if (key == "Save or close the contact you're editing first.") { return @tr("Save or close the contact you're editing first."); }
         if (key == "Could not delete: contact storage is unavailable.") { return @tr("Could not delete: contact storage is unavailable."); }
         if (key == "Could not delete contact: {}") { return @tr("Could not delete contact: {}", argument); }
         if (key == "Contact deleted.") { return @tr("Contact deleted."); }
@@ -1425,6 +1427,9 @@ export component AppWindow inherits Window {
     // series.
     callback calendar-save-event(bool);
     callback select-contact(int);
+    // Contacts, on the saved contact `id` that has the address given, as the
+    // sender menu of a message opens it.
+    callback show-contact(int, string);
     callback search-contacts(string);
     callback select-contact-scope(string);
     callback toggle-contact-section(string, bool);
@@ -1702,7 +1707,9 @@ export component AppWindow inherits Window {
     callback product-changed(string);
     private property <string> mail-compact-page: "list";
     private property <bool> mail-folders-open: false;
-    private property <bool> contacts-detail-visible: false;
+    // Contacts shows a contact rather than the list, in a single-pane
+    // layout.
+    in-out property <bool> contacts-detail-visible: false;
     // A tab shown in a single-pane layout opens on its list or its reader.
     private property <int> tab-shown: TabsUi.shown;
     changed tab-shown => {

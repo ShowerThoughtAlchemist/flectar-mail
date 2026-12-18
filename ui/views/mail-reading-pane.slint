@@ -30,6 +30,7 @@ import { ReadReceipts, ReceiptRequestBar, ReturnedReceiptList } from "../read-re
 import { Translation, TranslationBar } from "../translation.slint";
 import { AiSummary, SummaryCard } from "../ai-summary.slint";
 import { BlockSender } from "../block-sender.slint";
+import { SenderContact } from "../sender-contact.slint";
 import { MessageEvent } from "../message-event.slint";
 import { MailRules } from "../rules.slint";
 import { Invitation } from "../invitation.slint";
@@ -815,6 +816,7 @@ export component MailReadingPane inherits FocusScope {
         { id: "copy", title: @tr("Copy to…"), icon: Icons.copy, shortcut: Shortcuts.menu-text(Shortcuts.copy-to), group: 4, hidden: root.menu-draft },
         { id: "unsubscribe", title: @tr("Unsubscribe…"), icon: Icons.mail-x, group: 5, hidden: root.menu-draft || root.menu-local, disabled: !Unsubscribe.available },
         { id: "spam", title: @tr("Move to spam"), icon: Icons.alert, shortcut: Shortcuts.menu-text(Shortcuts.spam), group: 5, hidden: root.menu-draft || root.menu-local },
+        { id: "sender_contact", title: SenderContact.saved ? @tr("Open sender in contacts") : @tr("Add sender to contacts"), icon: Icons.contacts, group: 5, hidden: root.menu-draft || !SenderContact.available },
         { id: "block", title: BlockSender.blocked ? @tr("Unblock sender") : @tr("Block sender…"), icon: Icons.ban, group: 5, hidden: root.menu-draft || root.menu-local, disabled: !BlockSender.available },
         { id: "rule", title: @tr("Create rule…"), icon: Icons.list-filter-plus, group: 5, hidden: root.menu-draft || root.menu-local },
         { id: root.trash_view ? "delete_permanently" : "trash", title: root.trash_view ? @tr("Delete permanently…") : @tr("Move to trash"), icon: Icons.trash, shortcut: Shortcuts.menu-text(Shortcuts.trash), group: 6, destructive: true },
@@ -1453,6 +1455,12 @@ export component MailReadingPane inherits FocusScope {
                                     }
                                 } else if action == "unsubscribe" {
                                     Unsubscribe.start();
+                                } else if action == "sender_contact" {
+                                    if SenderContact.saved {
+                                        SenderContact.open();
+                                    } else {
+                                        SenderContact.add();
+                                    }
                                 } else if action == "block" {
                                     BlockSender.start();
                                 } else if action == "rule" {

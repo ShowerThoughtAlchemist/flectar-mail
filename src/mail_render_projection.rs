@@ -137,6 +137,7 @@ pub(super) fn clear_reader_projection(host: &ReaderRef) {
     let block = host.block_sender();
     block.set_available(false);
     block.set_blocked(false);
+    crate::sender_contact::clear(host);
     crate::invitation::clear(host);
     crate::read_receipts::clear(host);
     let reader = host.email();
@@ -248,9 +249,8 @@ pub(super) fn apply_email(
     ui.set_selected_to(email.to.clone().into());
     ui.set_selected_details(message_details(&email));
     ui.set_selected_label(email.label.clone().into());
-    ui.set_selected_is_draft(
-        email.folder == "Drafts" || email.send_at.is_some() || email.label == "DRAFT",
-    );
+    let draft = email.folder == "Drafts" || email.send_at.is_some() || email.label == "DRAFT";
+    ui.set_selected_is_draft(draft);
     project_send_later(host, &email);
     ui.set_selected_initials(email.initials.clone().into());
     ui.set_selected_avatar_tone(crate::avatar_tone::avatar_tone(&email.address));
@@ -261,6 +261,7 @@ pub(super) fn apply_email(
     let block = host.block_sender();
     block.set_available(email.can_block);
     block.set_blocked(email.sender_blocked);
+    crate::sender_contact::project(host, &email, draft);
     crate::invitation::project(host, &email);
     crate::read_receipts::project(host, &email);
     crate::translation::project(host, &email);

@@ -3035,6 +3035,28 @@ impl CoreMailSource {
             .map_err(|error| error.to_string())
     }
 
+    /// Save the sender of a message of `account_id` as a contact, or find the
+    /// contact that has their address already.
+    pub async fn add_sender_contact(
+        &self,
+        account_id: i64,
+        name: &str,
+        address: &str,
+    ) -> Result<flectar_mail_core::models::ContactRecord, String> {
+        self.core
+            .add_sender_contact(account_id, name, address)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// The saved contact that has `address`, if any.
+    pub async fn saved_contact_with(&self, address: &str) -> Result<Option<i64>, String> {
+        self.core
+            .saved_contact_with(address)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
     pub async fn delete_contact(&self, id: i64, revision: i64) -> Result<(), String> {
         self.core
             .delete_contact(id, revision)
