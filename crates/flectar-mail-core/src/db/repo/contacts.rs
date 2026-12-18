@@ -575,6 +575,31 @@ pub fn get_record(conn: &Connection, id: i64) -> Result<Option<ContactRecord>> {
     Ok(records.pop())
 }
 
+/// The saved contact that has `email` among its addresses, if any. A contact
+/// deleted here and waiting to be removed from its address book no longer
+/// counts, as the directory no longer lists it.
+pub fn saved_with_email(conn: &Connection, email: &str) -> Result<Option<i64>> {
+    conn.query_row(
+        "SELECT v.contact_id FROM contact_values v
+         WHERE v.kind = 'EMAIL' AND v.value = ?1 COLLATE NOCASE
+           AND NOT EXISTS (
+               SELECT 1 FROM carddav_objects o
+               WHERE o.entry_id = v.contact_id AND o.deleted = 1
+                 AND o.conflict_vcard IS NULL AND o.conflict_deleted = 0
+           )
+           AND NOT EXISTS (
+               SELECT 1 FROM jmap_cards j
+               WHERE j.entry_id = v.contact_id AND j.deleted = 1
+                 AND j.conflict_card IS NULL AND j.conflict_deleted = 0
+           )
+         ORDER BY v.contact_id LIMIT 1",
+        [email.trim()],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(Into::into)
+}
+
 /// Affinity score (send_count*3 + recv_count) per email, for the given
 /// lowercase addresses. Used to personalize search ranking.
 pub fn affinity_for(

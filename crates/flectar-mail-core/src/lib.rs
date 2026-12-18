@@ -9698,6 +9698,103 @@ impl Core {
         Ok(saved)
     }
 
+    /// Save the sender of a message of `account_id` as a contact, with their
+    /// name and address, in one step. It goes to the account's address book
+    /// when it has one that takes new contacts, and stays on this device
+    /// otherwise. A suggestion mail made of the address becomes the contact
+    /// and keeps what mail counted of it. An address a saved contact has
+    /// already changes nothing, and that contact is returned.
+    pub async fn add_sender_contact(
+        &self,
+        account_id: i64,
+        name: &str,
+        address: &str,
+    ) -> Result<ContactRecord> {
+        let address = address.trim().to_lowercase();
+        if !carddav::vcard::usable_email(&address) {
+            return Err(CoreError::Other(
+                "The sender has no email address to save.".into(),
+            ));
+        }
+        // A sender known only by address is named by it once.
+        let name = Some(name.trim())
+            .filter(|name| !name.eq_ignore_ascii_case(&address))
+            .unwrap_or_default()
+            .to_owned();
+        let (saved, added) = self
+            .db
+            .write(move |conn| {
+                let tx = conn.transaction()?;
+                if let Some(id) = repo::contacts::saved_with_email(&tx, &address)? {
+                    let saved = repo::contacts::get_record(&tx, id)?
+                        .ok_or_else(|| CoreError::Other("Contact no longer exists".into()))?;
+                    return Ok((saved, false));
+                }
+                // Mail's suggestion of them, whose name stands in for one the
+                // message doesn't give.
+                let suggestion = tx
+                    .query_row(
+                        "SELECT id, COALESCE(name, '') FROM contacts WHERE email = ?1",
+                        [&address],
+                        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+                    )
+                    .optional()?;
+                let name = match &suggestion {
+                    Some((_, harvested)) if name.is_empty() => harvested.trim().to_owned(),
+                    _ => name,
+                };
+                let mut record = ContactRecord {
+                    details: ContactDetails {
+                        emails: vec![ContactValue {
+                            value: address,
+                            preference: ContactValue::NO_PREFERENCE,
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    },
+                    id: suggestion.map_or(0, |(id, _)| -id),
+                    name,
+                    email: String::new(),
+                    phone: String::new(),
+                    company: String::new(),
+                    job_title: String::new(),
+                    website: String::new(),
+                    birthday: String::new(),
+                    postal_address: String::new(),
+                    notes: String::new(),
+                    tags: String::new(),
+                    is_favorite: false,
+                    interactions: 0,
+                    last_interacted: None,
+                    account_ids: vec![account_id],
+                    is_managed: true,
+                };
+                record.refresh_primary_values();
+                let id = repo::contact_entries::save(&tx, &record)?;
+                if !repo::carddav::attach_new_contact(&tx, account_id, id)? {
+                    repo::jmap_contacts::attach_new_contact(&tx, account_id, id)?;
+                }
+                let saved = repo::contacts::get_record(&tx, id)?
+                    .ok_or_else(|| CoreError::Other("Contact no longer exists".into()))?;
+                tx.commit()?;
+                Ok((saved, true))
+            })
+            .await?;
+        if added {
+            self.bus.emit(CoreEvent::ContactsUpdated { account_id });
+            self.nudge_card(None).await;
+        }
+        Ok(saved)
+    }
+
+    /// The saved contact that has `address` among its addresses, if any.
+    pub async fn saved_contact_with(&self, address: &str) -> Result<Option<i64>> {
+        let address = address.to_owned();
+        self.db
+            .read(move |conn| repo::contacts::saved_with_email(conn, &address))
+            .await
+    }
+
     /// What importing a vCard file would do: how many of its contacts are
     /// new, already saved, or unreadable, or why it can't be imported.
     pub async fn preview_contact_import(&self, file: Vec<u8>) -> Result<ContactImportPreview> {
@@ -24685,6 +24782,163 @@ mod contact_import_tests {
             .await
             .unwrap();
         assert_eq!(preview.problem, Some(ContactFileProblem::TooLarge));
+    }
+}
+
+#[cfg(test)]
+mod sender_contact_tests {
+    use super::*;
+
+    /// A core with account 1, whose address book takes new contacts when
+    /// `with_book`.
+    async fn core(with_book: bool) -> (tempfile::TempDir, Core) {
+        let temp = tempfile::tempdir().unwrap();
+        let core = Core::start_mail_ui(Paths::for_tests(temp.path()))
+            .await
+            .unwrap();
+        core.db
+            .write(move |conn| {
+                db::testutil::seed_account(conn);
+                if with_book {
+                    repo::carddav::upsert_addressbook(
+                        conn,
+                        1,
+                        "https://dav.example/books/personal/",
+                        Some("Personal"),
+                        false,
+                    )?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+        (temp, core)
+    }
+
+    /// The contacts saved, and the ones of them waiting to upload.
+    async fn entries(core: &Core) -> (i64, Vec<i64>) {
+        core.db
+            .read(|conn| {
+                let saved =
+                    conn.query_row("SELECT COUNT(*) FROM contact_entries", [], |row| row.get(0))?;
+                let mut statement = conn.prepare(
+                    "SELECT entry_id FROM carddav_objects WHERE dirty = 1 ORDER BY entry_id",
+                )?;
+                let uploads = statement
+                    .query_map([], |row| row.get(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok((saved, uploads))
+            })
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_sender_is_saved_to_the_address_book_of_the_message_account() {
+        let (_temp, core) = core(true).await;
+        assert_eq!(
+            core.saved_contact_with("ada@lovelace.example")
+                .await
+                .unwrap(),
+            None
+        );
+        let saved = core
+            .add_sender_contact(1, " Ada Lovelace ", "Ada@Lovelace.example")
+            .await
+            .unwrap();
+        assert!(saved.is_managed);
+        assert_eq!(saved.name, "Ada Lovelace");
+        assert_eq!(saved.email, "ada@lovelace.example");
+        assert_eq!(entries(&core).await, (1, vec![saved.id]));
+        assert_eq!(
+            core.saved_contact_with("ADA@lovelace.example")
+                .await
+                .unwrap(),
+            Some(saved.id)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_sender_stays_on_this_device_without_an_address_book() {
+        let (_temp, core) = core(false).await;
+        // A sender known only by address is named by it.
+        let saved = core
+            .add_sender_contact(1, "grace@hopper.example", "grace@hopper.example")
+            .await
+            .unwrap();
+        assert_eq!(saved.name, "grace@hopper.example");
+        assert_eq!(saved.details.sync, ContactSync::Local);
+        assert_eq!(entries(&core).await, (1, vec![]));
+    }
+
+    #[tokio::test]
+    async fn a_suggestion_becomes_the_contact_and_keeps_what_mail_counted() {
+        let (_temp, core) = core(true).await;
+        core.db
+            .write(|conn| {
+                let sender = Address {
+                    name: Some("Grace Hopper".into()),
+                    email: "Grace@Hopper.example".into(),
+                };
+                repo::contacts::harvest(conn, 1, &sender, false, 100)?;
+                repo::contacts::harvest(conn, 1, &sender, false, 200)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        // The message names no one, so the suggestion's name stays.
+        let saved = core
+            .add_sender_contact(1, "", "grace@hopper.example")
+            .await
+            .unwrap();
+        assert!(saved.id > 0 && saved.is_managed);
+        assert_eq!(saved.name, "Grace Hopper");
+        assert_eq!(saved.interactions, 2);
+        assert_eq!(saved.last_interacted, Some(200));
+        assert_eq!(entries(&core).await, (1, vec![saved.id]));
+        // One person in the directory: the suggestion is the contact now.
+        let page = core
+            .list_contact_record_page(String::new(), None, false, false, None, 25)
+            .await
+            .unwrap();
+        assert_eq!(
+            (page.total_count, page.suggestion_count, page.records.len()),
+            (1, 0, 1)
+        );
+    }
+
+    #[tokio::test]
+    async fn an_address_saved_already_adds_nothing() {
+        let (_temp, core) = core(true).await;
+        let first = core
+            .add_sender_contact(1, "Ada Lovelace", "ada@lovelace.example")
+            .await
+            .unwrap();
+        let again = core
+            .add_sender_contact(1, "Countess of Lovelace", "ADA@Lovelace.example")
+            .await
+            .unwrap();
+        assert_eq!(again.id, first.id);
+        assert_eq!(again.name, "Ada Lovelace");
+        assert_eq!(entries(&core).await, (1, vec![first.id]));
+    }
+
+    #[tokio::test]
+    async fn a_sender_without_an_address_is_refused() {
+        let (_temp, core) = core(true).await;
+        for address in [
+            "",
+            "  ",
+            "Ada Lovelace",
+            "ada@",
+            "ada lovelace@example.example",
+        ] {
+            assert!(
+                core.add_sender_contact(1, "Ada", address).await.is_err(),
+                "{address:?}"
+            );
+        }
+        assert_eq!(entries(&core).await, (0, vec![]));
     }
 }
 
