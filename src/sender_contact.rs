@@ -5,7 +5,7 @@
 //! are saved the same menus open their contact in Contacts.
 
 use super::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 
 struct Controller {
@@ -24,6 +24,8 @@ struct Shown {
     /// The address of everyone who can be saved, the sender first, once
     /// each.
     addresses: Vec<String>,
+    /// The same addresses in lowercase.
+    offered: HashSet<String>,
     /// The saved contact of each of them that has one, once it is found, by
     /// the address in lowercase.
     contacts: HashMap<String, i64>,
@@ -39,11 +41,20 @@ impl Shown {
 
     /// Whether `address` is one of the people who can be saved.
     fn offers(&self, address: &str) -> bool {
-        let address = address.trim();
-        self.addresses
-            .iter()
-            .any(|offered| offered.eq_ignore_ascii_case(address))
+        self.offered.contains(&address.trim().to_ascii_lowercase())
     }
+
+}
+
+/// `addresses` once each, whatever their case, in the order they come, and
+/// the same in lowercase.
+fn once_each(addresses: impl IntoIterator<Item = String>) -> (Vec<String>, HashSet<String>) {
+    let mut offered = HashSet::new();
+    let addresses = addresses
+        .into_iter()
+        .filter(|address| offered.insert(address.to_ascii_lowercase()))
+        .collect();
+    (addresses, offered)
 }
 
 thread_local! {
@@ -108,21 +119,13 @@ pub(super) fn own_addresses() -> Vec<String> {
 /// offered when it is `withheld`.
 pub(super) fn project(reader: &ReaderRef, email: &MailMessage, withheld: bool, own: &[String]) {
     let sender = sender_offered(email, withheld, own).then(|| email.address.trim().to_owned());
-    let mut addresses: Vec<String> = Vec::new();
     let recipients = email
         .to_people
         .iter()
         .chain(&email.cc_people)
         .map(|person| person.email.trim().to_owned())
         .filter(|address| offered(address, withheld, own));
-    for address in sender.clone().into_iter().chain(recipients) {
-        if !addresses
-            .iter()
-            .any(|known| known.eq_ignore_ascii_case(&address))
-        {
-            addresses.push(address);
-        }
-    }
+    let (addresses, offered) = once_each(sender.clone().into_iter().chain(recipients));
     if addresses.is_empty() {
         clear(reader);
         return;
@@ -131,15 +134,12 @@ pub(super) fn project(reader: &ReaderRef, email: &MailMessage, withheld: bool, o
     // People shown again keep what was found of them while they are looked
     // up again, so the menus don't change under the pointer.
     let mut contacts = shown(key).map(|shown| shown.contacts).unwrap_or_default();
-    contacts.retain(|address, _| {
-        addresses
-            .iter()
-            .any(|offered| offered.eq_ignore_ascii_case(address))
-    });
+    contacts.retain(|address, _| offered.contains(address));
     let people = Shown {
         account_id: email.account_id,
         sender,
         addresses,
+        offered,
         contacts,
     };
     show(reader, &people);
@@ -378,7 +378,7 @@ impl Controller {
 
 #[cfg(test)]
 mod tests {
-    use super::{offered, shows_loaded};
+    use super::{offered, once_each, shows_loaded};
 
     #[test]
     fn someone_is_offered_unless_they_are_oneself_or_the_message_a_draft() {
@@ -405,5 +405,20 @@ mod tests {
         // Once its message 70 is here, the reader shows it.
         assert!(shows_loaded(Some(70), 70));
         assert!(!shows_loaded(Some(70), 7));
+    }
+
+    #[test]
+    fn everyone_is_offered_once_in_the_order_they_come() {
+        let (addresses, offered) = once_each(
+            ["Ada@Lovelace.example", "grace@hopper.example", "ada@lovelace.EXAMPLE"]
+                .map(str::to_owned),
+        );
+        assert_eq!(addresses, ["Ada@Lovelace.example", "grace@hopper.example"]);
+        assert!(offered.contains("ada@lovelace.example"));
+        // Thousands of recipients, each twice.
+        let many = (0..4000).chain(0..4000).map(|n| format!("r{n}@many.example"));
+        let (addresses, offered) = once_each(many);
+        assert_eq!((addresses.len(), offered.len()), (4000, 4000));
+        assert_eq!(addresses[3999], "r3999@many.example");
     }
 }
