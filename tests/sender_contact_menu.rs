@@ -369,4 +369,27 @@ fn anyone_in_the_details_is_saved_and_then_opened_from_their_menu() {
     click(window, &entry);
     assert_eq!(copied(), "alan@turing.example");
     assert_eq!(added.borrow().len(), 1);
+
+    // A menu open while its person is saved opens their contact from then
+    // on.
+    open_details(window);
+    let alan = find(window, "Actions for alan@turing.example").unwrap();
+    click_at(window, &alan, 4.0);
+    assert!(find(window, "Add to contacts").is_some());
+    details.cc.set_row_data(
+        1,
+        MessagePerson {
+            saved: true,
+            ..details.cc.row_data(1).unwrap()
+        },
+    );
+    slint::platform::update_timers_and_animations();
+    assert!(find(window, "Add to contacts").is_none());
+    let entry = find(window, "Open in contacts").expect("his menu opens his contact");
+    click(window, &entry);
+    assert_eq!(
+        *opened.borrow(),
+        ["grace@hopper.example", "alan@turing.example"]
+    );
+    assert_eq!(added.borrow().len(), 1);
 }

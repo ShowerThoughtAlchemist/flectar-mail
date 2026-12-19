@@ -29,6 +29,9 @@ struct Shown {
     /// The saved contact of each of them that has one, once it is found, by
     /// the address in lowercase.
     contacts: HashMap<String, i64>,
+    /// The latest look at which of them are saved (`next_lookup`). What an
+    /// earlier one finds is out of date.
+    lookup: u64,
 }
 
 impl Shown {
@@ -44,6 +47,26 @@ impl Shown {
         self.offered.contains(&address.trim().to_ascii_lowercase())
     }
 
+    /// Keep `contacts` as what they are saved as, if look `lookup` found
+    /// them and none has begun since.
+    fn found(&mut self, lookup: u64, contacts: HashMap<String, i64>) -> bool {
+        if lookup != self.lookup {
+            return false;
+        }
+        self.contacts = contacts;
+        true
+    }
+
+    /// Keep `contact` as what `address` is saved as, if they are shown.
+    /// Looks begun before don't know of it, so what they find is let go.
+    fn saved(&mut self, address: &str, contact: i64) -> bool {
+        if !self.offers(address) {
+            return false;
+        }
+        self.contacts.insert(address.trim().to_ascii_lowercase(), contact);
+        self.lookup = next_lookup();
+        true
+    }
 }
 
 /// `addresses` once each, whatever their case, in the order they come, and
@@ -61,6 +84,17 @@ thread_local! {
     static CONTROLLER: RefCell<Option<Rc<Controller>>> = const { RefCell::new(None) };
     /// The people of the message each reader shows, while any can be saved.
     static SHOWN: PerReader<Shown> = const { PerReader::new() };
+    /// The last look at which people are saved, in any reader.
+    static LOOKUPS: Cell<u64> = const { Cell::new(0) };
+}
+
+/// A look at which people are saved, after every one before it.
+fn next_lookup() -> u64 {
+    LOOKUPS.with(|lookups| {
+        let lookup = lookups.get() + 1;
+        lookups.set(lookup);
+        lookup
+    })
 }
 
 fn controller() -> Option<Rc<Controller>> {
@@ -141,6 +175,7 @@ pub(super) fn project(reader: &ReaderRef, email: &MailMessage, withheld: bool, o
         addresses,
         offered,
         contacts,
+        lookup: 0,
     };
     show(reader, &people);
     SHOWN.with(|shown| shown.set(key, people));
@@ -242,16 +277,13 @@ fn show(reader: &ReaderRef, people: &Shown) {
     }
 }
 
-/// Keep `contacts` as what the people a reader shows are saved as, if it
-/// still shows those people.
-fn found(reader: &ReaderRef, addresses: &[String], contacts: HashMap<String, i64>) {
+/// Look `lookup` found `contacts` of the people a reader shows: show them,
+/// unless a newer look has begun since.
+fn found(reader: &ReaderRef, lookup: u64, contacts: HashMap<String, i64>) {
     let people = SHOWN.with(|shown| {
-        shown.with(reader.key(), |people| match people {
-            Some(people) if people.addresses == addresses => {
-                people.contacts = contacts;
-                Some(people.clone())
-            }
-            _ => None,
+        shown.with(reader.key(), |people| {
+            let people = people?;
+            people.found(lookup, contacts).then(|| people.clone())
         })
     });
     if let Some(people) = people {
@@ -263,14 +295,9 @@ fn found(reader: &ReaderRef, addresses: &[String], contacts: HashMap<String, i64
 /// them.
 fn saved(reader: &ReaderRef, address: &str, contact: i64) {
     let people = SHOWN.with(|shown| {
-        shown.with(reader.key(), |people| match people {
-            Some(people) if people.offers(address) => {
-                people
-                    .contacts
-                    .insert(address.trim().to_ascii_lowercase(), contact);
-                Some(people.clone())
-            }
-            _ => None,
+        shown.with(reader.key(), |people| {
+            let people = people?;
+            people.saved(address, contact).then(|| people.clone())
         })
     });
     if let Some(people) = people {
@@ -299,21 +326,28 @@ impl Controller {
     }
 
     /// Find which of the people a reader shows are saved contacts, in one
-    /// look.
+    /// look, which outdates any before it.
     fn look_up(&self, host: &ReaderHost) {
-        let (Some(people), Some(core)) = (shown(host.key()), self.core()) else {
+        let Some(core) = self.core() else {
             return;
         };
-        let addresses = people.addresses;
+        let lookup = next_lookup();
+        let addresses = SHOWN.with(|shown| {
+            shown.with(host.key(), |people| {
+                let people = people?;
+                people.lookup = lookup;
+                Some(people.addresses.clone())
+            })
+        });
+        let Some(addresses) = addresses else {
+            return;
+        };
         self.spawn(
             host,
-            {
-                let addresses = addresses.clone();
-                async move { core.saved_contacts_with(addresses).await }
-            },
+            async move { core.saved_contacts_with(addresses).await },
             move |reader, result| {
                 if let Ok(contacts) = result {
-                    found(&reader, &addresses, contacts);
+                    found(&reader, lookup, contacts);
                 }
             },
         );
@@ -378,7 +412,8 @@ impl Controller {
 
 #[cfg(test)]
 mod tests {
-    use super::{offered, once_each, shows_loaded};
+    use super::{Shown, next_lookup, offered, once_each, shows_loaded};
+    use std::collections::HashMap;
 
     #[test]
     fn someone_is_offered_unless_they_are_oneself_or_the_message_a_draft() {
@@ -420,5 +455,34 @@ mod tests {
         let (addresses, offered) = once_each(many);
         assert_eq!((addresses.len(), offered.len()), (4000, 4000));
         assert_eq!(addresses[3999], "r3999@many.example");
+    }
+
+    #[test]
+    fn only_the_latest_look_at_who_is_saved_is_kept() {
+        let ada = "ada@lovelace.example".to_owned();
+        let (addresses, offered) = once_each([ada.clone()]);
+        let mut shown = Shown {
+            account_id: 1,
+            sender: Some(ada.clone()),
+            addresses,
+            offered,
+            contacts: HashMap::new(),
+            lookup: next_lookup(),
+        };
+        let first = shown.lookup;
+        shown.lookup = next_lookup();
+        let second = shown.lookup;
+        // The first look ends after the second began.
+        assert!(!shown.found(first, HashMap::from([(ada.clone(), 3)])));
+        assert!(shown.found(second, HashMap::new()));
+        assert_eq!(shown.contact(&ada), None);
+        // Saving Ada outdates a look begun before.
+        shown.lookup = next_lookup();
+        let begun = shown.lookup;
+        assert!(shown.saved(" Ada@Lovelace.example ", 5));
+        assert!(!shown.found(begun, HashMap::new()));
+        assert_eq!(shown.contact(&ada), Some(5));
+        // Someone not shown is not kept.
+        assert!(!shown.saved("grace@hopper.example", 6));
     }
 }

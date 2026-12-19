@@ -404,8 +404,9 @@ component MessageDetailRow inherits HorizontalLayout {
     in property <color> label-color;
     in property <color> value-color;
     in property <bool> compact: false;
-    callback open-menu-below(person: MessagePerson, x: length, y: length, width: length, height: length, keyboard: bool);
-    callback open-menu-at(person: MessagePerson, x: length, y: length);
+    // The menu of the person at `index`.
+    callback open-menu-below(index: int, x: length, y: length, width: length, height: length, keyboard: bool);
+    callback open-menu-at(index: int, x: length, y: length);
     spacing: 12px;
 
     Text {
@@ -418,12 +419,12 @@ component MessageDetailRow inherits HorizontalLayout {
     VerticalLayout {
         horizontal-stretch: 1;
         spacing: 3px;
-        for person in root.people : MessageDetailPerson {
+        for person[index] in root.people : MessageDetailPerson {
             person: person;
             color: root.value-color;
             compact: root.compact;
-            open-menu-below(x, y, width, height, keyboard) => { root.open-menu-below(person, x, y, width, height, keyboard); }
-            open-menu-at(x, y) => { root.open-menu-at(person, x, y); }
+            open-menu-below(x, y, width, height, keyboard) => { root.open-menu-below(index, x, y, width, height, keyboard); }
+            open-menu-at(x, y) => { root.open-menu-at(index, x, y); }
         }
         if root.text != "" : SelectableText {
             text: root.text;
@@ -533,8 +534,13 @@ component MessageDetailsPopup {
 
     private property <length> room-below: PopupMenuSpace.window-height - root.absolute-position.y - root.top;
     private property <length> room-above: root.absolute-position.y - 4px;
-    // The person whose menu is open.
-    private property <MessagePerson> menu-person;
+    // The person whose menu is open, as the details list them now, so the
+    // menu follows them being saved: the sender in row 0, else the one at
+    // `menu-index` among the To (row 1) or Cc (row 2) people.
+    private property <int> menu-row;
+    private property <int> menu-index;
+    private property <MessagePerson> menu-person: root.menu-row == 1 ? root.details.to[root.menu-index]
+        : root.menu-row == 2 ? root.details.cc[root.menu-index] : root.details.from;
 
     public function open() {
         popup.show();
@@ -558,13 +564,15 @@ component MessageDetailsPopup {
         close-policy: close-on-click-outside;
 
         // The menu of someone in the details, which only the popup reaches.
-        function open-menu-below(person: MessagePerson, x: length, y: length, width: length, height: length, keyboard: bool) {
-            root.menu-person = person;
+        function open-menu-below(row: int, index: int, x: length, y: length, width: length, height: length, keyboard: bool) {
+            root.menu-row = row;
+            root.menu-index = index;
             person-menu.open-below(x, y, width, height, keyboard);
         }
 
-        function open-menu-at(person: MessagePerson, x: length, y: length) {
-            root.menu-person = person;
+        function open-menu-at(row: int, index: int, x: length, y: length) {
+            root.menu-row = row;
+            root.menu-index = index;
             person-menu.open-at(x, y, false);
         }
 
@@ -597,8 +605,8 @@ component MessageDetailsPopup {
                         label-color: root.secondary-text;
                         value-color: root.heading;
                         compact: root.compact;
-                        open-menu-below(person, x, y, width, height, keyboard) => { popup.open-menu-below(person, x, y, width, height, keyboard); }
-                        open-menu-at(person, x, y) => { popup.open-menu-at(person, x, y); }
+                        open-menu-below(index, x, y, width, height, keyboard) => { popup.open-menu-below(0, index, x, y, width, height, keyboard); }
+                        open-menu-at(index, x, y) => { popup.open-menu-at(0, index, x, y); }
                     }
                     if root.details.to.length > 0 : MessageDetailRow {
                         label: @tr("To");
@@ -606,8 +614,8 @@ component MessageDetailsPopup {
                         label-color: root.secondary-text;
                         value-color: root.heading;
                         compact: root.compact;
-                        open-menu-below(person, x, y, width, height, keyboard) => { popup.open-menu-below(person, x, y, width, height, keyboard); }
-                        open-menu-at(person, x, y) => { popup.open-menu-at(person, x, y); }
+                        open-menu-below(index, x, y, width, height, keyboard) => { popup.open-menu-below(1, index, x, y, width, height, keyboard); }
+                        open-menu-at(index, x, y) => { popup.open-menu-at(1, index, x, y); }
                     }
                     if root.details.cc.length > 0 : MessageDetailRow {
                         label: @tr("Cc");
@@ -615,8 +623,8 @@ component MessageDetailsPopup {
                         label-color: root.secondary-text;
                         value-color: root.heading;
                         compact: root.compact;
-                        open-menu-below(person, x, y, width, height, keyboard) => { popup.open-menu-below(person, x, y, width, height, keyboard); }
-                        open-menu-at(person, x, y) => { popup.open-menu-at(person, x, y); }
+                        open-menu-below(index, x, y, width, height, keyboard) => { popup.open-menu-below(2, index, x, y, width, height, keyboard); }
+                        open-menu-at(index, x, y) => { popup.open-menu-at(2, index, x, y); }
                     }
                     MessageDetailRow {
                         label: @tr("Date");
