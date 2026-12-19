@@ -9730,19 +9730,17 @@ impl Core {
                         .ok_or_else(|| CoreError::Other("Contact no longer exists".into()))?;
                     return Ok((saved, false));
                 }
-                // Mail's suggestion of them, whose name stands in for one the
-                // message doesn't give.
+                // Mail's suggestion of them. Its name stays out: mail of any
+                // account may have taught it, and the contact can go to this
+                // account's address book. Without the message's, the
+                // contact is named by the address.
                 let suggestion = tx
                     .query_row(
-                        "SELECT id, COALESCE(name, '') FROM contacts WHERE email = ?1",
+                        "SELECT id FROM contacts WHERE email = ?1",
                         [&address],
-                        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+                        |row| row.get::<_, i64>(0),
                     )
                     .optional()?;
-                let name = match &suggestion {
-                    Some((_, harvested)) if name.is_empty() => harvested.trim().to_owned(),
-                    _ => name,
-                };
                 let mut record = ContactRecord {
                     details: ContactDetails {
                         emails: vec![ContactValue {
@@ -9752,7 +9750,7 @@ impl Core {
                         }],
                         ..Default::default()
                     },
-                    id: suggestion.map_or(0, |(id, _)| -id),
+                    id: suggestion.map_or(0, |id| -id),
                     name,
                     email: String::new(),
                     phone: String::new(),
@@ -24887,13 +24885,13 @@ mod sender_contact_tests {
             })
             .await
             .unwrap();
-        // The message names no one, so the suggestion's name stays.
+        // The message names no one, so the address names her.
         let saved = core
             .add_contact_from_message(1, "", "grace@hopper.example")
             .await
             .unwrap();
         assert!(saved.id > 0 && saved.is_managed);
-        assert_eq!(saved.name, "Grace Hopper");
+        assert_eq!(saved.name, "grace@hopper.example");
         assert_eq!(saved.interactions, 2);
         assert_eq!(saved.last_interacted, Some(200));
         assert_eq!(entries(&core).await, (1, vec![saved.id]));
@@ -24906,6 +24904,51 @@ mod sender_contact_tests {
             (page.total_count, page.suggestion_count, page.records.len()),
             (1, 0, 1)
         );
+    }
+
+    #[tokio::test]
+    async fn a_name_mail_learned_is_not_given_to_the_contact() {
+        let (_temp, core) = core(true).await;
+        core.db
+            .write(|conn| {
+                conn.execute(
+                    "INSERT INTO accounts (id, email, provider, auth_kind, username,
+                     incoming_host, incoming_port, smtp_host, smtp_port, created_at,
+                     mail_protocol, settings_json)
+                     VALUES (2, 'me@home.example', 'generic', 'password', 'me', 'h', 993,
+                     'h', 587, 0, 'imap',
+                     '{\"connection\":{\"incomingSecurity\":\"tls\",\"smtpSecurity\":\"tls\"}}')",
+                    [],
+                )?;
+                // Mail of another account knows Ada by a name of its own.
+                for (name, email) in [
+                    ("Ada at home", "ada@lovelace.example"),
+                    ("Grace at home", "grace@hopper.example"),
+                ] {
+                    let someone = Address {
+                        name: Some(name.into()),
+                        email: email.into(),
+                    };
+                    repo::contacts::harvest(conn, 2, &someone, false, 100)?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+        // A message that names no one gives the contact its address.
+        let ada = core
+            .add_contact_from_message(1, "", "ada@lovelace.example")
+            .await
+            .unwrap();
+        assert_eq!(ada.name, "ada@lovelace.example");
+        assert_eq!(ada.interactions, 1);
+        // One that names someone gives the contact that name.
+        let grace = core
+            .add_contact_from_message(1, "Grace Hopper", "grace@hopper.example")
+            .await
+            .unwrap();
+        assert_eq!(grace.name, "Grace Hopper");
+        assert_eq!(entries(&core).await, (2, vec![ada.id, grace.id]));
     }
 
     #[tokio::test]
