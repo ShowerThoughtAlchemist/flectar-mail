@@ -9787,11 +9787,17 @@ impl Core {
         Ok(saved)
     }
 
-    /// The saved contact that has `address` among its addresses, if any.
-    pub async fn saved_contact_with(&self, address: &str) -> Result<Option<i64>> {
-        let address = address.to_owned();
+    /// The saved contact of each of `addresses` that has one among its
+    /// addresses, by the address in lowercase, found in one read.
+    pub async fn saved_contacts_with(
+        &self,
+        addresses: Vec<String>,
+    ) -> Result<HashMap<String, i64>> {
+        if addresses.is_empty() {
+            return Ok(HashMap::new());
+        }
         self.db
-            .read(move |conn| repo::contacts::saved_with_email(conn, &address))
+            .read(move |conn| repo::contacts::saved_with_emails(conn, &addresses))
             .await
     }
 
@@ -24836,12 +24842,8 @@ mod sender_contact_tests {
     #[tokio::test]
     async fn a_sender_is_saved_to_the_address_book_of_the_message_account() {
         let (_temp, core) = core(true).await;
-        assert_eq!(
-            core.saved_contact_with("ada@lovelace.example")
-                .await
-                .unwrap(),
-            None
-        );
+        let ada = vec!["ada@lovelace.example".to_owned()];
+        assert!(core.saved_contacts_with(ada).await.unwrap().is_empty());
         let saved = core
             .add_sender_contact(1, " Ada Lovelace ", "Ada@Lovelace.example")
             .await
@@ -24850,11 +24852,10 @@ mod sender_contact_tests {
         assert_eq!(saved.name, "Ada Lovelace");
         assert_eq!(saved.email, "ada@lovelace.example");
         assert_eq!(entries(&core).await, (1, vec![saved.id]));
+        let ada = vec!["ADA@lovelace.example".to_owned()];
         assert_eq!(
-            core.saved_contact_with("ADA@lovelace.example")
-                .await
-                .unwrap(),
-            Some(saved.id)
+            core.saved_contacts_with(ada).await.unwrap(),
+            HashMap::from([("ada@lovelace.example".to_owned(), saved.id)])
         );
     }
 
@@ -24921,6 +24922,42 @@ mod sender_contact_tests {
         assert_eq!(again.id, first.id);
         assert_eq!(again.name, "Ada Lovelace");
         assert_eq!(entries(&core).await, (1, vec![first.id]));
+    }
+
+    #[tokio::test]
+    async fn the_saved_contacts_of_several_addresses_are_found_at_once() {
+        let (_temp, core) = core(true).await;
+        assert!(
+            core.saved_contacts_with(Vec::new())
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let ada = core
+            .add_sender_contact(1, "Ada Lovelace", "ada@lovelace.example")
+            .await
+            .unwrap();
+        let grace = core
+            .add_sender_contact(1, "Grace Hopper", "grace@hopper.example")
+            .await
+            .unwrap();
+        // Each saved address is found whatever its case, and one no contact
+        // has is left out.
+        let found = core
+            .saved_contacts_with(vec![
+                " Ada@Lovelace.example ".to_owned(),
+                "GRACE@hopper.example".to_owned(),
+                "alan@turing.example".to_owned(),
+            ])
+            .await
+            .unwrap();
+        assert_eq!(
+            found,
+            HashMap::from([
+                ("ada@lovelace.example".to_owned(), ada.id),
+                ("grace@hopper.example".to_owned(), grace.id),
+            ])
+        );
     }
 
     #[tokio::test]

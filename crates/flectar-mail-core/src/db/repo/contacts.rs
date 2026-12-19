@@ -579,9 +579,29 @@ pub fn get_record(conn: &Connection, id: i64) -> Result<Option<ContactRecord>> {
 /// deleted here and waiting to be removed from its address book no longer
 /// counts, as the directory no longer lists it.
 pub fn saved_with_email(conn: &Connection, email: &str) -> Result<Option<i64>> {
-    conn.query_row(
-        "SELECT v.contact_id FROM contact_values v
-         WHERE v.kind = 'EMAIL' AND v.value = ?1 COLLATE NOCASE
+    Ok(saved_with_emails(conn, &[email.to_owned()])?
+        .into_values()
+        .next())
+}
+
+/// The saved contact of each of `emails` that has one, as `saved_with_email`
+/// finds it, by the address in lowercase.
+pub fn saved_with_emails(
+    conn: &Connection,
+    emails: &[String],
+) -> Result<std::collections::HashMap<String, i64>> {
+    if emails.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let emails = serde_json::to_string(
+        &emails
+            .iter()
+            .map(|email| email.trim().to_ascii_lowercase())
+            .collect::<Vec<_>>(),
+    )?;
+    let mut statement = conn.prepare(
+        "SELECT lower(v.value), MIN(v.contact_id) FROM contact_values v
+         WHERE v.kind = 'EMAIL' AND v.value COLLATE NOCASE IN (SELECT value FROM json_each(?1))
            AND NOT EXISTS (
                SELECT 1 FROM carddav_objects o
                WHERE o.entry_id = v.contact_id AND o.deleted = 1
@@ -592,12 +612,12 @@ pub fn saved_with_email(conn: &Connection, email: &str) -> Result<Option<i64>> {
                WHERE j.entry_id = v.contact_id AND j.deleted = 1
                  AND j.conflict_card IS NULL AND j.conflict_deleted = 0
            )
-         ORDER BY v.contact_id LIMIT 1",
-        [email.trim()],
-        |row| row.get(0),
-    )
-    .optional()
-    .map_err(Into::into)
+         GROUP BY lower(v.value)",
+    )?;
+    let saved = statement
+        .query_map([emails], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(saved)
 }
 
 /// Affinity score (send_count*3 + recv_count) per email, for the given

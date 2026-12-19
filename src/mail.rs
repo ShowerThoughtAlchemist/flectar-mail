@@ -3049,10 +3049,14 @@ impl CoreMailSource {
             .map_err(|error| error.to_string())
     }
 
-    /// The saved contact that has `address`, if any.
-    pub async fn saved_contact_with(&self, address: &str) -> Result<Option<i64>, String> {
+    /// The saved contact of each of `addresses` that has one, by the address
+    /// in lowercase.
+    pub async fn saved_contacts_with(
+        &self,
+        addresses: Vec<String>,
+    ) -> Result<std::collections::HashMap<String, i64>, String> {
         self.core
-            .saved_contact_with(address)
+            .saved_contacts_with(addresses)
             .await
             .map_err(|error| error.to_string())
     }

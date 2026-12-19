@@ -201,7 +201,10 @@ impl Controller {
             host,
             {
                 let address = address.clone();
-                async move { core.saved_contact_with(&address).await }
+                async move {
+                    let mut saved = core.saved_contacts_with(vec![address.clone()]).await?;
+                    Ok(saved.remove(&address.to_ascii_lowercase()))
+                }
             },
             move |reader, result| {
                 if let Ok(contact) = result {
