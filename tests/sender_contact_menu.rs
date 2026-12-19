@@ -1,16 +1,21 @@
 //! The sender of the open message can be saved to contacts from the More
 //! menu and from the menu of their name, which a click on the name or the
 //! picture opens. Once saved, both menus open their contact instead. A click
-//! on the line under the name still shows the message's details.
-use i_slint_core::accessibility::AccessibleStringProperty;
+//! on the line under the name still shows the message's details, where
+//! anyone the message is from or to has the same menu.
+use i_slint_core::accessibility::{AccessibilityAction, AccessibleStringProperty};
 use i_slint_core::item_tree::ItemRc;
 use i_slint_core::window::WindowInner;
-use slint::ComponentHandle;
 use slint::platform::{
-    Platform, PointerEventButton, WindowAdapter, WindowEvent,
+    Clipboard, Platform, PointerEventButton, WindowAdapter, WindowEvent,
     software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
 };
-use std::{cell::Cell, ops::ControlFlow, rc::Rc};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
+use std::{
+    cell::{Cell, RefCell},
+    ops::ControlFlow,
+    rc::Rc,
+};
 
 slint::slint! {
     #[edition = "1.19"]
@@ -20,6 +25,7 @@ slint::slint! {
     import { BoundReadingPane } from "../ui/reader-ui.slint";
     export { ReaderUi } from "../ui/reader-ui.slint";
     export { SenderContact } from "../ui/sender-contact.slint";
+    export { EmailReader, MessageDetails, MessagePerson } from "../ui/models.slint";
 
     export component SenderContactHarness inherits Window {
         // Tall enough for the whole More menu.
@@ -50,10 +56,25 @@ slint::slint! {
 
 struct Headless;
 
+thread_local! {
+    /// What the app last copied.
+    static COPIED: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
 impl Platform for Headless {
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
         Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
     }
+
+    fn set_clipboard_text(&self, text: &str, clipboard: Clipboard) {
+        if clipboard == Clipboard::DefaultClipboard {
+            COPIED.with(|copied| *copied.borrow_mut() = text.to_owned());
+        }
+    }
+}
+
+fn copied() -> String {
+    COPIED.with(|copied| copied.borrow().clone())
 }
 
 /// The shown element labelled `label` in the window, or in its open popup.
@@ -217,4 +238,135 @@ fn a_draft_or_a_sender_who_cant_be_saved_offers_nothing() {
     click_at(window, &name, 4.0);
     assert!(find(window, "Copy email address").is_some());
     assert!(find(window, "Add to contacts").is_none());
+}
+
+/// The details, from Ada to the user, with Grace and Alan in copy. Everyone
+/// but the user can be saved.
+fn details() -> MessageDetails {
+    let person = |name: &str, address: &str, offered: bool| MessagePerson {
+        name: name.into(),
+        address: address.into(),
+        text: if name.is_empty() {
+            address.into()
+        } else {
+            format!("{name} <{address}>").into()
+        },
+        offered,
+        saved: false,
+    };
+    MessageDetails {
+        from: person("Ada Lovelace", "ada@lovelace.example", true),
+        to: ModelRc::new(VecModel::from(vec![person("Me", "me@home.example", false)])),
+        cc: ModelRc::new(VecModel::from(vec![
+            person("Grace Hopper", "grace@hopper.example", true),
+            person("", "alan@turing.example", true),
+        ])),
+        date: "Friday, 18 December 2026, 09:30".into(),
+    }
+}
+
+fn open_details(window: &slint::Window) {
+    close_popups(window);
+    let line = find(window, "ada@lovelace.example · to me@home.example")
+        .expect("the line under the sender's name");
+    click_at(window, &line, 4.0);
+}
+
+/// Right-click `item`, `dx` points from its start.
+fn right_click_at(window: &slint::Window, item: &ItemRc, dx: f32) {
+    let geometry = item.geometry();
+    let start = item.map_to_window(geometry.origin);
+    let position = slint::LogicalPosition::new(start.x + dx, start.y + geometry.height() / 2.0);
+    window.dispatch_event(WindowEvent::PointerMoved { position });
+    window.dispatch_event(WindowEvent::PointerPressed {
+        position,
+        button: PointerEventButton::Right,
+    });
+    window.dispatch_event(WindowEvent::PointerReleased {
+        position,
+        button: PointerEventButton::Right,
+    });
+    slint::platform::update_timers_and_animations();
+}
+
+#[test]
+fn anyone_in_the_details_is_saved_and_then_opened_from_their_menu() {
+    slint::platform::set_platform(Box::new(Headless)).unwrap();
+    let ui = SenderContactHarness::new().unwrap();
+    ui.global::<MotionSettings>().set_enabled(false);
+    ui.global::<EmailReader>()
+        .on_mailbox_text(|name, address| format!("{name} <{address}>").into());
+    let reader = ui.global::<ReaderUi>();
+    reader.set_selected_sender("Ada Lovelace".into());
+    reader.set_selected_address("ada@lovelace.example".into());
+    reader.set_selected_subject("Notes on the engine".into());
+    reader.set_selected_to("me@home.example".into());
+    let details = details();
+    reader.set_selected_details(details.clone());
+    let sender = ui.global::<SenderContact>();
+    sender.set_available(true);
+    let added = Rc::new(RefCell::new(Vec::new()));
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    let list = Rc::clone(&added);
+    sender.on_add(move |name, address| {
+        list.borrow_mut()
+            .push((name.to_string(), address.to_string()));
+    });
+    let list = Rc::clone(&opened);
+    sender.on_open(move |address| list.borrow_mut().push(address.to_string()));
+    ui.show().unwrap();
+    slint::platform::update_timers_and_animations();
+    let window = ui.window();
+
+    // A click on someone in copy opens their menu over the details.
+    open_details(window);
+    let grace = find(window, "Actions for Grace Hopper <grace@hopper.example>")
+        .expect("Grace in the details");
+    click_at(window, &grace, 4.0);
+    assert!(find(window, "Copy email address").is_some());
+    assert!(find(window, "Open in contacts").is_none());
+    let entry = find(window, "Add to contacts").expect("their menu offers it");
+    click(window, &entry);
+    assert_eq!(
+        *added.borrow(),
+        [("Grace Hopper".to_owned(), "grace@hopper.example".to_owned())]
+    );
+    assert!(find(window, "Cc").is_some(), "the details stay open");
+
+    // Once she is saved, her menu opens her contact, which closes the
+    // details.
+    details.cc.set_row_data(
+        0,
+        MessagePerson {
+            saved: true,
+            ..details.cc.row_data(0).unwrap()
+        },
+    );
+    let grace = find(window, "Actions for Grace Hopper <grace@hopper.example>").unwrap();
+    click_at(window, &grace, 4.0);
+    assert!(find(window, "Add to contacts").is_none());
+    let entry = find(window, "Open in contacts").expect("her menu opens her contact");
+    click(window, &entry);
+    assert_eq!(*opened.borrow(), ["grace@hopper.example"]);
+    assert!(find(window, "Cc").is_none(), "the details closed");
+
+    // The user's own address can only be copied, from a right-click too.
+    open_details(window);
+    let me = find(window, "Actions for Me <me@home.example>").expect("the user in the details");
+    right_click_at(window, &me, 4.0);
+    assert!(find(window, "Add to contacts").is_none());
+    assert!(find(window, "Open in contacts").is_none());
+    let entry = find(window, "Copy name and email address").expect("their menu copies");
+    click(window, &entry);
+    assert_eq!(copied(), "Me <me@home.example>");
+
+    // Someone known by address alone, from a screen reader, as the
+    // keyboard opens it too.
+    let alan = find(window, "Actions for alan@turing.example").expect("Alan in the details");
+    alan.accessible_action(&AccessibilityAction::Default);
+    slint::platform::update_timers_and_animations();
+    let entry = find(window, "Copy email address").expect("his menu copies");
+    click(window, &entry);
+    assert_eq!(copied(), "alan@turing.example");
+    assert_eq!(added.borrow().len(), 1);
 }
