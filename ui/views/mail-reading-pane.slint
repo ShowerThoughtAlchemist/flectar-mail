@@ -36,7 +36,7 @@ import { MailRules } from "../rules.slint";
 import { Invitation } from "../invitation.slint";
 import { InvitationCard } from "../components/invitation-card.slint";
 import { MessageSource } from "../message-source.slint";
-import { Icons } from "../look.slint";
+import { FocusRing, Icons } from "../look.slint";
 
 component ReaderControl inherits ToolbarIconButton {
     tooltip-above: true;
@@ -246,13 +246,166 @@ component MessageLoadingSkeleton inherits Rectangle {
     }
 }
 
-// One line of a message's details: what it is, and each person or date.
+// The menu of someone a message is from or to: saving them as a contact,
+// or opening their contact once they are saved, then copying their address.
+component PersonMenu {
+    in property <string> name;
+    in property <string> address;
+    // Whether it offers to save them, and whether a contact has them.
+    in property <bool> offered;
+    in property <bool> saved;
+    callback copy-text(string);
+    // Contacts shows their contact.
+    callback contact-opened();
+
+    width: 0px;
+    height: 0px;
+
+    public function open-below(x: length, y: length, width: length, height: length, keyboard: bool) {
+        menu.open-below(x, y, width, height, keyboard);
+    }
+
+    public function open-at(x: length, y: length, keyboard: bool) {
+        menu.open-at(x, y, keyboard);
+    }
+
+    menu := PopupMenu {
+        label: root.address;
+        entries: [
+            { id: "contact", title: root.saved ? @tr("Open in contacts") : @tr("Add to contacts"), hidden: !root.offered },
+            { id: "address", title: @tr("Copy email address"), group: 1 },
+            { id: "mailbox", title: @tr("Copy name and email address"), group: 1 },
+        ];
+        activated(id, index) => {
+            if id == "contact" {
+                if root.saved {
+                    SenderContact.open(root.address);
+                    root.contact-opened();
+                } else {
+                    SenderContact.add(root.name, root.address);
+                }
+                return;
+            }
+            root.copy-text(id == "address" ? root.address : EmailReader.mailbox-text(root.name, root.address));
+        }
+    }
+}
+
+// Someone in a message's details. A click on them, a right-click or a long
+// press on a phone opens their menu, as the sender's name does in the
+// header, and so do Enter and Space.
+component MessageDetailPerson inherits FocusVisibleScope {
+    in property <MessagePerson> person;
+    in property <color> color;
+    in property <bool> compact: false;
+    // Their menu under them, as a click or the keyboard opens it, with the
+    // first entry highlighted from the keyboard.
+    callback open-menu-below(x: length, y: length, width: length, height: length, keyboard: bool);
+    // Their menu at a point of the window, as a right-click or a long press
+    // opens it.
+    callback open-menu-at(x: length, y: length);
+
+    private property <bool> touch-pending: false;
+    private property <bool> long-pressed: false;
+    private property <length> touch-x: 0px;
+    private property <length> touch-y: 0px;
+    // As far as the text reaches, so the space after a short name is not
+    // them.
+    private property <length> text-width: min(label.preferred-width, root.width);
+
+    preferred-height: label.preferred-height;
+    min-height: self.preferred-height;
+    focus-on-tab-navigation: true;
+    accessible-role: button;
+    accessible-label: @tr("Actions for {}", root.person.text);
+    accessible-action-default => { root.open-below(true); }
+    key-pressed(event) => {
+        if event.text == Key.Return || event.text == Key.Space {
+            root.open-below(true);
+            return accept;
+        }
+        reject
+    }
+
+    function open-below(keyboard: bool) {
+        root.open-menu-below(hit.absolute-position.x, hit.absolute-position.y, hit.width, hit.height, keyboard);
+    }
+
+    Timer {
+        interval: 550ms;
+        running: root.touch-pending;
+        triggered => {
+            root.touch-pending = false;
+            root.long-pressed = true;
+            root.open-menu-at(hit.absolute-position.x + root.touch-x, hit.absolute-position.y + root.touch-y);
+        }
+    }
+
+    Rectangle {
+        x: -4px;
+        width: root.text-width + 8px;
+        border-radius: LayoutMetrics.small-radius;
+        background: hit.has-hover ? AppTheme.popover-hover : transparent;
+    }
+    label := Text {
+        width: root.width;
+        text: root.person.text;
+        color: root.color;
+        font-size: TypeScale.secondary;
+        wrap: word-wrap;
+        accessible-role: none;
+    }
+    if root.focus-visible : FocusRing {
+        x: -4px - LayoutMetrics.focus-ring-width;
+        radius: LayoutMetrics.small-radius;
+        around-width: root.text-width + 8px;
+        around-height: root.height;
+    }
+    hit := TouchArea {
+        x: 0px;
+        width: root.text-width;
+        mouse-cursor: pointer;
+        clicked => {
+            if root.long-pressed {
+                root.long-pressed = false;
+                return;
+            }
+            root.focus();
+            root.pointer-activated();
+            root.open-below(false);
+        }
+        pointer-event(event) => {
+            if event.button == PointerEventButton.right && event.kind == PointerEventKind.down {
+                root.open-menu-at(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            } else if root.compact {
+                if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                    root.long-pressed = false;
+                    root.touch-x = self.mouse-x;
+                    root.touch-y = self.mouse-y;
+                    root.touch-pending = true;
+                } else if event.kind == PointerEventKind.move && root.touch-pending
+                    && (abs(self.mouse-x - root.touch-x) > 8px || abs(self.mouse-y - root.touch-y) > 8px)
+                {
+                    root.touch-pending = false;
+                } else if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel {
+                    root.touch-pending = false;
+                }
+            }
+        }
+    }
+}
+
+// One line of a message's details: what it is, then each person, whose
+// menu a click opens, or the date.
 component MessageDetailRow inherits HorizontalLayout {
     in property <string> label;
-    in property <[MessagePerson]> values;
+    in property <[MessagePerson]> people;
+    in property <string> text;
     in property <color> label-color;
     in property <color> value-color;
     in property <bool> compact: false;
+    callback open-menu-below(person: MessagePerson, x: length, y: length, width: length, height: length, keyboard: bool);
+    callback open-menu-at(person: MessagePerson, x: length, y: length);
     spacing: 12px;
 
     Text {
@@ -265,8 +418,15 @@ component MessageDetailRow inherits HorizontalLayout {
     VerticalLayout {
         horizontal-stretch: 1;
         spacing: 3px;
-        for value in root.values : SelectableText {
-            text: value.text;
+        for person in root.people : MessageDetailPerson {
+            person: person;
+            color: root.value-color;
+            compact: root.compact;
+            open-menu-below(x, y, width, height, keyboard) => { root.open-menu-below(person, x, y, width, height, keyboard); }
+            open-menu-at(x, y) => { root.open-menu-at(person, x, y); }
+        }
+        if root.text != "" : SelectableText {
+            text: root.text;
             color: root.value-color;
             font-size: TypeScale.secondary;
             compact: root.compact;
@@ -354,12 +514,12 @@ component SourceBar {
     }
 }
 
-// A message's details, which its header opens: who it's from and to, and
-// when. They open under the line they describe, or over the header when they
-// don't fit there and it has more room over it, as the menus do. Taller than
-// the room, as a long list of recipients can be, they scroll, 8px clear of the
-// window's edge. A plain root, so Slint builds them once and not into each
-// header.
+// A message's details, which its header opens: who it's from and to, each
+// with their menu, and when. They open under the line they describe, or over
+// the header when they don't fit there and it has more room over it, as the
+// menus do. Taller than the room, as a long list of recipients can be, they
+// scroll, 8px clear of the window's edge. A plain root, so Slint builds them
+// once and not into each header.
 component MessageDetailsPopup {
     in property <MessageDetails> details;
     // Where the details start across the header, and how far under its top.
@@ -369,9 +529,12 @@ component MessageDetailsPopup {
     in property <color> heading;
     in property <color> secondary-text;
     in property <bool> compact: false;
+    callback copy-text(string);
 
     private property <length> room-below: PopupMenuSpace.window-height - root.absolute-position.y - root.top;
     private property <length> room-above: root.absolute-position.y - 4px;
+    // The person whose menu is open.
+    private property <MessagePerson> menu-person;
 
     public function open() {
         popup.show();
@@ -393,6 +556,17 @@ component MessageDetailsPopup {
         width: min(460px, max(240px, root.width - self.x - 8px));
         height: root.fitted-height(rows.preferred-height + 2px);
         close-policy: close-on-click-outside;
+
+        // The menu of someone in the details, which only the popup reaches.
+        function open-menu-below(person: MessagePerson, x: length, y: length, width: length, height: length, keyboard: bool) {
+            root.menu-person = person;
+            person-menu.open-below(x, y, width, height, keyboard);
+        }
+
+        function open-menu-at(person: MessagePerson, x: length, y: length) {
+            root.menu-person = person;
+            person-menu.open-at(x, y, false);
+        }
 
         Rectangle {
             background: AppTheme.surface;
@@ -419,34 +593,51 @@ component MessageDetailsPopup {
 
                     MessageDetailRow {
                         label: @tr("From");
-                        values: [root.details.from];
+                        people: [root.details.from];
                         label-color: root.secondary-text;
                         value-color: root.heading;
                         compact: root.compact;
+                        open-menu-below(person, x, y, width, height, keyboard) => { popup.open-menu-below(person, x, y, width, height, keyboard); }
+                        open-menu-at(person, x, y) => { popup.open-menu-at(person, x, y); }
                     }
                     if root.details.to.length > 0 : MessageDetailRow {
                         label: @tr("To");
-                        values: root.details.to;
+                        people: root.details.to;
                         label-color: root.secondary-text;
                         value-color: root.heading;
                         compact: root.compact;
+                        open-menu-below(person, x, y, width, height, keyboard) => { popup.open-menu-below(person, x, y, width, height, keyboard); }
+                        open-menu-at(person, x, y) => { popup.open-menu-at(person, x, y); }
                     }
                     if root.details.cc.length > 0 : MessageDetailRow {
                         label: @tr("Cc");
-                        values: root.details.cc;
+                        people: root.details.cc;
                         label-color: root.secondary-text;
                         value-color: root.heading;
                         compact: root.compact;
+                        open-menu-below(person, x, y, width, height, keyboard) => { popup.open-menu-below(person, x, y, width, height, keyboard); }
+                        open-menu-at(person, x, y) => { popup.open-menu-at(person, x, y); }
                     }
                     MessageDetailRow {
                         label: @tr("Date");
-                        values: [{ text: root.details.date }];
+                        text: root.details.date;
                         label-color: root.secondary-text;
                         value-color: root.heading;
                         compact: root.compact;
                     }
                 }
             }
+        }
+
+        // In the details, so it opens over them and they stay open under it.
+        person-menu := PersonMenu {
+            name: root.menu-person.name;
+            address: root.menu-person.address;
+            offered: root.menu-person.offered;
+            saved: root.menu-person.saved;
+            copy-text(text) => { root.copy-text(text); }
+            // Contacts takes the reader's place.
+            contact-opened => { popup.close(); }
         }
     }
 }
@@ -701,25 +892,13 @@ component ThreadMessageHeader inherits Rectangle {
         accessible-action-default => { root.open-sender-menu(true); }
     }
 
-    address-menu := PopupMenu {
-        label: root.address;
-        entries: [
-            // The open message's sender, whom SenderContact is about.
-            { id: "contact", title: SenderContact.saved ? @tr("Open in contacts") : @tr("Add to contacts"), hidden: !root.selected || !SenderContact.available },
-            { id: "address", title: @tr("Copy email address"), group: 1 },
-            { id: "mailbox", title: @tr("Copy name and email address"), group: 1 },
-        ];
-        activated(id, index) => {
-            if id == "contact" {
-                if SenderContact.saved {
-                    SenderContact.open(root.address);
-                } else {
-                    SenderContact.add(root.sender, root.address);
-                }
-                return;
-            }
-            root.copy-text(id == "address" ? root.address : EmailReader.mailbox-text(root.sender, root.address));
-        }
+    address-menu := PersonMenu {
+        name: root.sender;
+        address: root.address;
+        // The open message's sender, whom SenderContact is about.
+        offered: root.selected && SenderContact.available;
+        saved: SenderContact.saved;
+        copy-text(text) => { root.copy-text(text); }
     }
 
     if root.can-collapse : ToolbarIconButton {
@@ -745,6 +924,7 @@ component ThreadMessageHeader inherits Rectangle {
         heading: root.heading;
         secondary-text: root.secondary-text;
         compact: root.compact;
+        copy-text(text) => { root.copy-text(text); }
     }
 }
 
