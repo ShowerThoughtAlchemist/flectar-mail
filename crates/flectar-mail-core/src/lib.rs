@@ -9726,14 +9726,14 @@ impl Core {
         let name = Some(name)
             .filter(|name| !name.eq_ignore_ascii_case(&address))
             .unwrap_or_default();
-        let (saved, added) = self
+        let (saved, added, uploads) = self
             .db
             .write(move |conn| {
                 let tx = conn.transaction()?;
                 if let Some(id) = repo::contacts::saved_with_email(&tx, &address)? {
                     let saved = repo::contacts::get_record(&tx, id)?
                         .ok_or_else(|| CoreError::Other("Contact no longer exists".into()))?;
-                    return Ok((saved, false));
+                    return Ok((saved, false, false));
                 }
                 // Mail's suggestion of them. Its name stays out: mail of any
                 // account may have taught it, and the contact can go to this
@@ -9774,18 +9774,20 @@ impl Core {
                 };
                 record.refresh_primary_values();
                 let id = repo::contact_entries::save(&tx, &record)?;
-                if !repo::carddav::attach_new_contact(&tx, account_id, id)? {
-                    repo::jmap_contacts::attach_new_contact(&tx, account_id, id)?;
-                }
+                let uploads = repo::carddav::attach_new_contact(&tx, account_id, id)?
+                    || repo::jmap_contacts::attach_new_contact(&tx, account_id, id)?;
                 let saved = repo::contacts::get_record(&tx, id)?
                     .ok_or_else(|| CoreError::Other("Contact no longer exists".into()))?;
                 tx.commit()?;
-                Ok((saved, true))
+                Ok((saved, true, uploads))
             })
             .await?;
         if added {
             self.bus.emit(CoreEvent::ContactsUpdated { account_id });
-            self.nudge_card(None).await;
+        }
+        // Only the account's address book has it to upload, if one took it.
+        if uploads {
+            self.nudge_card(Some(account_id)).await;
         }
         Ok(saved)
     }
