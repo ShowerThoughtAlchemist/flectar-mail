@@ -9716,11 +9716,16 @@ impl Core {
                 "There is no email address to save.".into(),
             ));
         }
+        // The sender of the message wrote the name: it is kept on one line,
+        // without controls, and no longer than a sender name may be.
+        let name = mime::collapse_whitespace(
+            &mime::without_bidi_controls(name).replace(char::is_control, " "),
+            Some(sender_identities::MAX_DISPLAY_NAME_CHARS),
+        );
         // Someone known only by address is named by it once.
-        let name = Some(name.trim())
+        let name = Some(name)
             .filter(|name| !name.eq_ignore_ascii_case(&address))
-            .unwrap_or_default()
-            .to_owned();
+            .unwrap_or_default();
         let (saved, added) = self
             .db
             .write(move |conn| {
@@ -24904,6 +24909,37 @@ mod sender_contact_tests {
             (page.total_count, page.suggestion_count, page.records.len()),
             (1, 0, 1)
         );
+    }
+
+    #[tokio::test]
+    async fn a_name_is_kept_on_one_line_and_bounded() {
+        let (_temp, core) = core(true).await;
+        let saved = core
+            .add_contact_from_message(
+                1,
+                "\u{202E}Ada\r\nBcc: eve@evil.example\t\u{0}Lovelace\u{7}  ",
+                "ada@lovelace.example",
+            )
+            .await
+            .unwrap();
+        assert_eq!(saved.name, "Ada Bcc: eve@evil.example Lovelace");
+        let long = format!("Grace {}\n", "Hopper ".repeat(100));
+        let saved = core
+            .add_contact_from_message(1, &long, "grace@hopper.example")
+            .await
+            .unwrap();
+        assert_eq!(
+            saved.name.chars().count(),
+            sender_identities::MAX_DISPLAY_NAME_CHARS
+        );
+        assert!(saved.name.starts_with("Grace Hopper Hopper"));
+        assert!(!saved.name.contains(char::is_control));
+        // A name of nothing but controls leaves the address.
+        let saved = core
+            .add_contact_from_message(1, "\n\t\u{1b}", "alan@turing.example")
+            .await
+            .unwrap();
+        assert_eq!(saved.name, "alan@turing.example");
     }
 
     #[tokio::test]
