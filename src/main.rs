@@ -2837,9 +2837,10 @@ pub fn run(platform: PlatformContext) -> Result<(), Box<dyn std::error::Error>> 
         apply_contact_directory(&app, &contacts_for_select);
     });
 
-    // A message's sender menu opens their contact. Contacts searches for
-    // the address, so the contact is listed wherever it sorts, and shows it
-    // once it is there.
+    // A message's menus open the contact of someone in it. Contacts reads
+    // that contact first, and says so when it no longer exists. It then
+    // searches for the address, so the contact is listed wherever it sorts,
+    // and lists and shows it even when the first page doesn't reach it.
     let app_weak = app.as_weak();
     let contacts_for_show = Rc::clone(&contact_state);
     let inbox_for_contact_show = Rc::clone(&state);
@@ -2848,49 +2849,85 @@ pub fn run(platform: PlatformContext) -> Result<(), Box<dyn std::error::Error>> 
     let contact_load_generation_for_show = Rc::clone(&contact_load_generation);
     let contacts_loading_for_show = Rc::clone(&contacts_loading);
     app.on_show_contact(move |id, address| {
-        let Some(app) = app_weak.upgrade() else {
-            return;
-        };
-        // A contact being written stays as it is.
-        if contacts::has_unsaved_edits(&app, &contacts_for_show.borrow()) {
-            app.set_active_view("contacts".into());
-            undo::tell(
-                &app,
-                UiMessage::plain("Save or close the contact you're editing first."),
-            );
-            return;
-        }
         let Some(core) = inbox_for_contact_show.borrow().core.clone() else {
             return;
         };
-        let (scope, query, generation) = {
-            let mut directory = contacts_for_show.borrow_mut();
-            directory.scope = "All contacts".to_owned();
-            directory.query = address.to_string();
-            directory.begin_core_query();
-            let generation = contact_load_generation_for_show.get().wrapping_add(1);
-            contact_load_generation_for_show.set(generation);
-            (directory.scope.clone(), directory.query.clone(), generation)
-        };
-        // Showing Contacts loads nothing more while this page loads.
-        contacts_loading_for_show.set(true);
-        app.set_contact_loading_more(true);
-        app.set_contact_save_status(UiMessage::plain("Loading contacts…"));
-        apply_contact_directory(&app, &contacts_for_show);
-        // The page selects the contact when it comes.
-        contacts_for_show.borrow_mut().selected_id = Some(i64::from(id));
-        spawn_contact_page(
-            &runtime_for_contact_show,
-            core,
-            contact_load_tx_for_show.clone(),
-            scope,
-            query,
-            None,
-            generation,
-        );
-        // On phones it opens on the contact rather than the list.
-        app.set_contacts_detail_visible(true);
-        app.set_active_view("contacts".into());
+        let task = runtime_for_contact_show.spawn({
+            let core = core.clone();
+            async move { core.contact_record(i64::from(id)).await }
+        });
+        let abort = task.abort_handle();
+        let app_weak = app_weak.clone();
+        let contacts_for_show = Rc::clone(&contacts_for_show);
+        let runtime = runtime_for_contact_show.clone();
+        let contact_load_tx = contact_load_tx_for_show.clone();
+        let contact_load_generation = Rc::clone(&contact_load_generation_for_show);
+        let contacts_loading = Rc::clone(&contacts_loading_for_show);
+        if slint::spawn_local(async move {
+            let result = task.await.unwrap_or_else(|error| Err(error.to_string()));
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let opened = match result {
+                Ok(Some(opened)) => opened,
+                Ok(None) => {
+                    undo::tell(&app, UiMessage::plain("This contact no longer exists."));
+                    return;
+                }
+                Err(error) => {
+                    undo::tell(
+                        &app,
+                        UiMessage::detail("Could not open contact: {}", error),
+                    );
+                    return;
+                }
+            };
+            // A contact being written stays as it is.
+            if contacts::has_unsaved_edits(&app, &contacts_for_show.borrow()) {
+                app.set_active_view("contacts".into());
+                undo::tell(
+                    &app,
+                    UiMessage::plain("Save or close the contact you're editing first."),
+                );
+                return;
+            }
+            let (scope, query, generation) = {
+                let mut directory = contacts_for_show.borrow_mut();
+                directory.scope = "All contacts".to_owned();
+                directory.query = address.to_string();
+                directory.begin_core_query();
+                let generation = contact_load_generation.get().wrapping_add(1);
+                contact_load_generation.set(generation);
+                (directory.scope.clone(), directory.query.clone(), generation)
+            };
+            // Showing Contacts loads nothing more while this page loads.
+            contacts_loading.set(true);
+            app.set_contact_loading_more(true);
+            app.set_contact_save_status(UiMessage::plain("Loading contacts…"));
+            apply_contact_directory(&app, &contacts_for_show);
+            // The page lists and selects the contact when it comes.
+            {
+                let mut directory = contacts_for_show.borrow_mut();
+                directory.selected_id = Some(opened.id);
+                directory.opened = Some(opened);
+            }
+            spawn_contact_page(
+                &runtime,
+                core,
+                contact_load_tx,
+                scope,
+                query,
+                None,
+                generation,
+            );
+            // On phones it opens on the contact rather than the list.
+            app.set_contacts_detail_visible(true);
+            app.set_active_view("contacts".into());
+        })
+        .is_err()
+        {
+            abort.abort();
+        }
     });
 
     let app_weak = app.as_weak();

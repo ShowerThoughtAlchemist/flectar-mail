@@ -3061,6 +3061,17 @@ impl CoreMailSource {
             .map_err(|error| error.to_string())
     }
 
+    /// Contact `id`, unless it no longer exists.
+    pub async fn contact_record(
+        &self,
+        id: i64,
+    ) -> Result<Option<flectar_mail_core::models::ContactRecord>, String> {
+        self.core
+            .contact_record(id)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
     pub async fn delete_contact(&self, id: i64, revision: i64) -> Result<(), String> {
         self.core
             .delete_contact(id, revision)

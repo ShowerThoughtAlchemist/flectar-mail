@@ -9792,6 +9792,13 @@ impl Core {
         Ok(saved)
     }
 
+    /// Contact `id`, unless it no longer exists.
+    pub async fn contact_record(&self, id: i64) -> Result<Option<ContactRecord>> {
+        self.db
+            .read(move |conn| repo::contacts::get_record(conn, id))
+            .await
+    }
+
     /// The saved contact of each of `addresses` that has one among its
     /// addresses, by the address in lowercase, found in one read.
     pub async fn saved_contacts_with(
@@ -25039,6 +25046,21 @@ mod sender_contact_tests {
                 ("grace@hopper.example".to_owned(), grace.id),
             ])
         );
+    }
+
+    #[tokio::test]
+    async fn a_contact_is_found_by_its_id_until_it_is_deleted() {
+        let (_temp, core) = core(false).await;
+        let ada = core
+            .add_contact_from_message(1, "Ada Lovelace", "ada@lovelace.example")
+            .await
+            .unwrap();
+        let found = core.contact_record(ada.id).await.unwrap().unwrap();
+        assert_eq!((found.id, found.name.as_str()), (ada.id, "Ada Lovelace"));
+        core.delete_contact(ada.id, found.details.revision)
+            .await
+            .unwrap();
+        assert!(core.contact_record(ada.id).await.unwrap().is_none());
     }
 
     #[tokio::test]
