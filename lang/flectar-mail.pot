@@ -14988,6 +14988,22 @@ msgid "Rendering message…"
 msgstr ""
 
 #: ui/views/mail-reading-pane.slint
+msgid "Open in contacts"
+msgstr ""
+
+#: ui/views/mail-reading-pane.slint
+msgid "Add to contacts"
+msgstr ""
+
+#: ui/views/mail-reading-pane.slint
+msgid "Copy email address"
+msgstr ""
+
+#: ui/views/mail-reading-pane.slint
+msgid "Copy name and email address"
+msgstr ""
+
+#: ui/views/mail-reading-pane.slint
 msgid "Message from {}"
 msgstr ""
 
@@ -15017,24 +15033,6 @@ msgstr ""
 
 #: ui/views/mail-reading-pane.slint
 msgid "to {}"
-msgstr ""
-
-#. The open message's sender, whom SenderContact is about.
-#: ui/views/mail-reading-pane.slint
-msgid "Open in contacts"
-msgstr ""
-
-#. The open message's sender, whom SenderContact is about.
-#: ui/views/mail-reading-pane.slint
-msgid "Add to contacts"
-msgstr ""
-
-#: ui/views/mail-reading-pane.slint
-msgid "Copy email address"
-msgstr ""
-
-#: ui/views/mail-reading-pane.slint
-msgid "Copy name and email address"
 msgstr ""
 
 #: ui/views/mail-reading-pane.slint
