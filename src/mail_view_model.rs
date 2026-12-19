@@ -2684,20 +2684,95 @@ mod tests {
             email: "edsger@example.com".into(),
         }];
         email.date_ms = 1_763_745_720_000;
-        let details = super::super::mail_render_projection::message_details(&email);
-        let rows = |model: ModelRc<slint::SharedString>| {
+        let details = super::super::mail_render_projection::message_details(&email, false, &[]);
+        let rows = |model: ModelRc<MessagePerson>| {
             (0..model.row_count())
                 .filter_map(|index| model.row_data(index))
-                .map(|row| row.to_string())
+                .map(|row| row.text.to_string())
                 .collect::<Vec<_>>()
         };
-        assert_eq!(details.from, "Ada Lovelace <ada@example.com>");
+        assert_eq!(details.from.text, "Ada Lovelace <ada@example.com>");
         assert_eq!(
             rows(details.to),
             ["Grace <grace@example.com>", "alan@example.com"]
         );
         assert_eq!(rows(details.cc), ["edsger@example.com"]);
         assert!(details.date.contains("2025"), "{}", details.date);
+    }
+
+    #[test]
+    fn the_details_offer_to_save_everyone_but_oneself_and_a_drafts_people() {
+        use flectar_mail_core::models::Address;
+        let mut email = message(1);
+        email.sender = "Ada Lovelace".into();
+        email.address = "ada@lovelace.example".into();
+        email.to_people = vec![Address {
+            name: Some("Me".into()),
+            email: "me@home.example".into(),
+        }];
+        email.cc_people = vec![
+            Address {
+                name: Some(" Grace Hopper ".into()),
+                email: "grace@hopper.example".into(),
+            },
+            Address {
+                name: None,
+                email: "alan@turing.example".into(),
+            },
+            Address {
+                name: Some("No one".into()),
+                email: "undisclosed-recipients:".into(),
+            },
+        ];
+        let own = ["Me@Home.example".to_owned()];
+        let people = |model: ModelRc<MessagePerson>| {
+            (0..model.row_count())
+                .filter_map(|index| model.row_data(index))
+                .map(|person| {
+                    (
+                        person.name.to_string(),
+                        person.address.to_string(),
+                        person.offered,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let details = super::super::mail_render_projection::message_details(&email, false, &own);
+        assert_eq!(
+            (
+                details.from.name.as_str(),
+                details.from.address.as_str(),
+                details.from.offered
+            ),
+            ("Ada Lovelace", "ada@lovelace.example", true)
+        );
+        // The user's own address isn't someone to save.
+        assert_eq!(
+            people(details.to),
+            [("Me".into(), "me@home.example".into(), false)]
+        );
+        // Nor is an address a contact can't keep. Someone with no name is
+        // known by their address alone.
+        assert_eq!(
+            people(details.cc),
+            [
+                ("Grace Hopper".into(), "grace@hopper.example".into(), true),
+                (String::new(), "alan@turing.example".into(), true),
+                ("No one".into(), "undisclosed-recipients:".into(), false),
+            ]
+        );
+        assert!(!details.from.saved);
+
+        // Mail the user sent is from them.
+        email.is_outgoing = true;
+        let details = super::super::mail_render_projection::message_details(&email, false, &own);
+        assert!(!details.from.offered);
+        assert!(people(details.cc).iter().all(|(name, _, offered)| *offered || name == "No one"));
+
+        // A draft offers no one.
+        let details = super::super::mail_render_projection::message_details(&email, true, &own);
+        assert!(!details.from.offered);
+        assert!(people(details.cc).iter().all(|(_, _, offered)| !offered));
     }
 
     #[test]

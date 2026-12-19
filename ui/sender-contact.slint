@@ -1,13 +1,13 @@
-// Saving the sender of the open message to contacts in one step, or opening
-// the contact they are already (src/sender_contact.rs).
+// Saving someone the open message is from or to as a contact in one step,
+// or opening the contact they are already (src/sender_contact.rs).
 export global SenderContact {
     // The open message has a sender who can be saved: someone else, with an
     // address a contact can keep.
     in property <bool> available;
-    // A saved contact has their address.
+    // A saved contact has the sender's address.
     in property <bool> saved;
-    // Save them as a contact of the message's account.
-    callback add();
-    // Show their contact in Contacts.
-    callback open();
+    // Save someone of the open message as a contact of its account.
+    callback add(name: string, address: string);
+    // Show the contact that has `address` in Contacts.
+    callback open(address: string);
 }

@@ -131,9 +131,18 @@ fn the_sender_is_saved_and_then_opened_from_either_menu() {
     let added = Rc::new(Cell::new(0));
     let opened = Rc::new(Cell::new(0));
     let count = Rc::clone(&added);
-    sender.on_add(move || count.set(count.get() + 1));
+    sender.on_add(move |name, address| {
+        assert_eq!(
+            (name.as_str(), address.as_str()),
+            ("Ada Lovelace", "ada@lovelace.example")
+        );
+        count.set(count.get() + 1);
+    });
     let count = Rc::clone(&opened);
-    sender.on_open(move || count.set(count.get() + 1));
+    sender.on_open(move |address| {
+        assert_eq!(address, "ada@lovelace.example");
+        count.set(count.get() + 1);
+    });
     ui.show().unwrap();
     slint::platform::update_timers_and_animations();
     let window = ui.window();

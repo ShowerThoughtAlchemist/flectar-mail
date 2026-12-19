@@ -9698,13 +9698,13 @@ impl Core {
         Ok(saved)
     }
 
-    /// Save the sender of a message of `account_id` as a contact, with their
-    /// name and address, in one step. It goes to the account's address book
-    /// when it has one that takes new contacts, and stays on this device
-    /// otherwise. A suggestion mail made of the address becomes the contact
-    /// and keeps what mail counted of it. An address a saved contact has
-    /// already changes nothing, and that contact is returned.
-    pub async fn add_sender_contact(
+    /// Save someone a message of `account_id` is from or to as a contact,
+    /// with their name and address, in one step. It goes to the account's
+    /// address book when it has one that takes new contacts, and stays on
+    /// this device otherwise. A suggestion mail made of the address becomes
+    /// the contact and keeps what mail counted of it. An address a saved
+    /// contact has already changes nothing, and that contact is returned.
+    pub async fn add_contact_from_message(
         &self,
         account_id: i64,
         name: &str,
@@ -9713,10 +9713,10 @@ impl Core {
         let address = address.trim().to_lowercase();
         if !carddav::vcard::usable_email(&address) {
             return Err(CoreError::Other(
-                "The sender has no email address to save.".into(),
+                "There is no email address to save.".into(),
             ));
         }
-        // A sender known only by address is named by it once.
+        // Someone known only by address is named by it once.
         let name = Some(name.trim())
             .filter(|name| !name.eq_ignore_ascii_case(&address))
             .unwrap_or_default()
@@ -24845,7 +24845,7 @@ mod sender_contact_tests {
         let ada = vec!["ada@lovelace.example".to_owned()];
         assert!(core.saved_contacts_with(ada).await.unwrap().is_empty());
         let saved = core
-            .add_sender_contact(1, " Ada Lovelace ", "Ada@Lovelace.example")
+            .add_contact_from_message(1, " Ada Lovelace ", "Ada@Lovelace.example")
             .await
             .unwrap();
         assert!(saved.is_managed);
@@ -24864,7 +24864,7 @@ mod sender_contact_tests {
         let (_temp, core) = core(false).await;
         // A sender known only by address is named by it.
         let saved = core
-            .add_sender_contact(1, "grace@hopper.example", "grace@hopper.example")
+            .add_contact_from_message(1, "grace@hopper.example", "grace@hopper.example")
             .await
             .unwrap();
         assert_eq!(saved.name, "grace@hopper.example");
@@ -24889,7 +24889,7 @@ mod sender_contact_tests {
             .unwrap();
         // The message names no one, so the suggestion's name stays.
         let saved = core
-            .add_sender_contact(1, "", "grace@hopper.example")
+            .add_contact_from_message(1, "", "grace@hopper.example")
             .await
             .unwrap();
         assert!(saved.id > 0 && saved.is_managed);
@@ -24912,11 +24912,11 @@ mod sender_contact_tests {
     async fn an_address_saved_already_adds_nothing() {
         let (_temp, core) = core(true).await;
         let first = core
-            .add_sender_contact(1, "Ada Lovelace", "ada@lovelace.example")
+            .add_contact_from_message(1, "Ada Lovelace", "ada@lovelace.example")
             .await
             .unwrap();
         let again = core
-            .add_sender_contact(1, "Countess of Lovelace", "ADA@Lovelace.example")
+            .add_contact_from_message(1, "Countess of Lovelace", "ADA@Lovelace.example")
             .await
             .unwrap();
         assert_eq!(again.id, first.id);
@@ -24934,11 +24934,11 @@ mod sender_contact_tests {
                 .is_empty()
         );
         let ada = core
-            .add_sender_contact(1, "Ada Lovelace", "ada@lovelace.example")
+            .add_contact_from_message(1, "Ada Lovelace", "ada@lovelace.example")
             .await
             .unwrap();
         let grace = core
-            .add_sender_contact(1, "Grace Hopper", "grace@hopper.example")
+            .add_contact_from_message(1, "Grace Hopper", "grace@hopper.example")
             .await
             .unwrap();
         // Each saved address is found whatever its case, and one no contact
@@ -24971,7 +24971,9 @@ mod sender_contact_tests {
             "ada lovelace@example.example",
         ] {
             assert!(
-                core.add_sender_contact(1, "Ada", address).await.is_err(),
+                core.add_contact_from_message(1, "Ada", address)
+                    .await
+                    .is_err(),
                 "{address:?}"
             );
         }

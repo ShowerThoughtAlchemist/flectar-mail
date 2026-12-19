@@ -2,7 +2,7 @@ import { AccountMailPreferences } from "../components/account-mail-preferences.s
 import { PopupMenu, PopupMenuEntry, PopupMenuSpace } from "../components/popup-menu.slint";
 import { ZoomControls } from "../components/zoom-controls.slint";
 import { HorizontalBox, ListView, ScrollView, VerticalBox } from "std-widgets.slint";
-import { MailAttachments, EmailReader, EmailLink, EmailTile, MailLabelRow, MailboxRole, MessageDetails, OpenMessages, ReaderCaret, ThreadMessageRow } from "../models.slint";
+import { MailAttachments, EmailReader, EmailLink, EmailTile, MailLabelRow, MailboxRole, MessageDetails, MessagePerson, OpenMessages, ReaderCaret, ThreadMessageRow } from "../models.slint";
 import { Avatar } from "../components/avatar.slint";
 import { Button } from "../components/button.slint";
 import { CheckBox, IconButton, LineEdit, TextEdit, ToolbarIconButton } from "../components/controls.slint";
@@ -249,7 +249,7 @@ component MessageLoadingSkeleton inherits Rectangle {
 // One line of a message's details: what it is, and each person or date.
 component MessageDetailRow inherits HorizontalLayout {
     in property <string> label;
-    in property <[string]> values;
+    in property <[MessagePerson]> values;
     in property <color> label-color;
     in property <color> value-color;
     in property <bool> compact: false;
@@ -266,7 +266,7 @@ component MessageDetailRow inherits HorizontalLayout {
         horizontal-stretch: 1;
         spacing: 3px;
         for value in root.values : SelectableText {
-            text: value;
+            text: value.text;
             color: root.value-color;
             font-size: TypeScale.secondary;
             compact: root.compact;
@@ -440,7 +440,7 @@ component MessageDetailsPopup {
                     }
                     MessageDetailRow {
                         label: @tr("Date");
-                        values: [root.details.date];
+                        values: [{ text: root.details.date }];
                         label-color: root.secondary-text;
                         value-color: root.heading;
                         compact: root.compact;
@@ -712,9 +712,9 @@ component ThreadMessageHeader inherits Rectangle {
         activated(id, index) => {
             if id == "contact" {
                 if SenderContact.saved {
-                    SenderContact.open();
+                    SenderContact.open(root.address);
                 } else {
-                    SenderContact.add();
+                    SenderContact.add(root.sender, root.address);
                 }
                 return;
             }
@@ -1506,9 +1506,9 @@ export component MailReadingPane inherits FocusScope {
                                     Unsubscribe.start();
                                 } else if action == "sender_contact" {
                                     if SenderContact.saved {
-                                        SenderContact.open();
+                                        SenderContact.open(root.selected_address);
                                     } else {
-                                        SenderContact.add();
+                                        SenderContact.add(root.selected_sender, root.selected_address);
                                     }
                                 } else if action == "block" {
                                     BlockSender.start();

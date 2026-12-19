@@ -3035,16 +3035,16 @@ impl CoreMailSource {
             .map_err(|error| error.to_string())
     }
 
-    /// Save the sender of a message of `account_id` as a contact, or find the
-    /// contact that has their address already.
-    pub async fn add_sender_contact(
+    /// Save someone a message of `account_id` is from or to as a contact, or
+    /// find the contact that has their address already.
+    pub async fn add_contact_from_message(
         &self,
         account_id: i64,
         name: &str,
         address: &str,
     ) -> Result<flectar_mail_core::models::ContactRecord, String> {
         self.core
-            .add_sender_contact(account_id, name, address)
+            .add_contact_from_message(account_id, name, address)
             .await
             .map_err(|error| error.to_string())
     }
