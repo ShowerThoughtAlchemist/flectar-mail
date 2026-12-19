@@ -104,16 +104,17 @@ pub(super) fn own_addresses() -> Vec<String> {
 }
 
 /// Offer to save the people of the message the reader shows, as its
-/// details list them, and find which of them are saved already.
-pub(super) fn project(reader: &ReaderRef, email: &MailMessage, draft: bool, own: &[String]) {
-    let sender = sender_offered(email, draft, own).then(|| email.address.trim().to_owned());
+/// details list them, and find which of them are saved already. No one is
+/// offered when it is `withheld`.
+pub(super) fn project(reader: &ReaderRef, email: &MailMessage, withheld: bool, own: &[String]) {
+    let sender = sender_offered(email, withheld, own).then(|| email.address.trim().to_owned());
     let mut addresses: Vec<String> = Vec::new();
     let recipients = email
         .to_people
         .iter()
         .chain(&email.cc_people)
         .map(|person| person.email.trim().to_owned())
-        .filter(|address| offered(address, draft, own));
+        .filter(|address| offered(address, withheld, own));
     for address in sender.clone().into_iter().chain(recipients) {
         if !addresses
             .iter()
@@ -174,20 +175,39 @@ pub(super) fn refresh() {
     }
 }
 
-/// Whether someone a message is from or to can be saved as a contact: it
-/// isn't a draft, and they are someone else, with an address a contact can
-/// keep.
-pub(super) fn offered(address: &str, draft: bool, own: &[String]) -> bool {
+/// Whether someone a message is from or to can be saved as a contact: the
+/// message isn't `withheld`, as a draft is, and they are someone else, with
+/// an address a contact can keep.
+pub(super) fn offered(address: &str, withheld: bool, own: &[String]) -> bool {
     let address = address.trim();
-    !draft
+    !withheld
         && flectar_mail_core::carddav::vcard::usable_email(address)
         && !own.iter().any(|own| own.trim().eq_ignore_ascii_case(address))
 }
 
 /// Whether the sender of a message can be saved: as `offered` has it, and
 /// the message isn't one the user sent.
-pub(super) fn sender_offered(email: &MailMessage, draft: bool, own: &[String]) -> bool {
-    !email.is_outgoing && offered(&email.address, draft, own)
+pub(super) fn sender_offered(email: &MailMessage, withheld: bool, own: &[String]) -> bool {
+    !email.is_outgoing && offered(&email.address, withheld, own)
+}
+
+/// Whether a reader shows `email` itself, not the list's row that stands in
+/// for it while its conversation loads. A row can name several people as
+/// one, as "Ada, Grace +2" with Ada's address alone, so no one is offered
+/// from it.
+pub(super) fn loaded(reader: &ReaderRef, email: &MailMessage) -> bool {
+    controller().is_some_and(|controller| {
+        shows_loaded(
+            crate::reader_host::shown_conversation_message(&controller.state, reader.key()),
+            email.id,
+        )
+    })
+}
+
+/// Whether the message shown, `shown`, is the one its conversation has
+/// `loaded` (`reader_host::shown_conversation_message`).
+fn shows_loaded(loaded: Option<i64>, shown: i32) -> bool {
+    loaded == Some(i64::from(shown))
 }
 
 /// Show in the reader which of its people are saved: the sender, for the
@@ -358,7 +378,7 @@ impl Controller {
 
 #[cfg(test)]
 mod tests {
-    use super::offered;
+    use super::{offered, shows_loaded};
 
     #[test]
     fn someone_is_offered_unless_they_are_oneself_or_the_message_a_draft() {
@@ -376,5 +396,14 @@ mod tests {
         for address in ["", "  ", "Ada Lovelace", "ada@", "ada lovelace@example.example"] {
             assert!(!offered(address, false, &[]), "{address:?}");
         }
+    }
+
+    #[test]
+    fn no_one_is_offered_until_the_conversation_is_here() {
+        // The list's row, 7, stands in while nothing is loaded.
+        assert!(!shows_loaded(None, 7));
+        // Once its message 70 is here, the reader shows it.
+        assert!(shows_loaded(Some(70), 70));
+        assert!(!shows_loaded(Some(70), 7));
     }
 }
