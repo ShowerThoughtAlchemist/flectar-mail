@@ -2434,6 +2434,14 @@ msgid "Save or close the contact you're editing first."
 msgstr ""
 
 #: ui/app.slint
+msgid "This contact no longer exists."
+msgstr ""
+
+#: ui/app.slint
+msgid "Could not open contact: {}"
+msgstr ""
+
+#: ui/app.slint
 msgid "Could not delete: contact storage is unavailable."
 msgstr ""
 
