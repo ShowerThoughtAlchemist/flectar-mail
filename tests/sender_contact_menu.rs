@@ -28,12 +28,15 @@ slint::slint! {
     export { EmailReader, MessageDetails, MessagePerson } from "../ui/models.slint";
 
     export component SenderContactHarness inherits Window {
+        // The phone layout.
+        in property <bool> compact;
         // Tall enough for the whole More menu.
         width: 900px;
         height: 1400px;
         BoundReadingPane {
             width: parent.width;
             height: parent.height;
+            compact: root.compact;
             full-width: true;
             window-width: root.width;
             list-navigation: false;
@@ -392,4 +395,37 @@ fn anyone_in_the_details_is_saved_and_then_opened_from_their_menu() {
         ["grace@hopper.example", "alan@turing.example"]
     );
     assert_eq!(added.borrow().len(), 1);
+}
+
+#[test]
+fn on_a_phone_everyone_in_the_details_takes_a_fingers_height() {
+    slint::platform::set_platform(Box::new(Headless)).unwrap();
+    let ui = SenderContactHarness::new().unwrap();
+    ui.global::<MotionSettings>().set_enabled(false);
+    ui.set_compact(true);
+    let reader = ui.global::<ReaderUi>();
+    reader.set_selected_sender("Ada Lovelace".into());
+    reader.set_selected_address("ada@lovelace.example".into());
+    reader.set_selected_subject("Notes on the engine".into());
+    reader.set_selected_to("me@home.example".into());
+    reader.set_selected_details(details());
+    ui.global::<SenderContact>().set_available(true);
+    ui.show().unwrap();
+    slint::platform::update_timers_and_animations();
+    let window = ui.window();
+
+    open_details(window);
+    for label in [
+        "Actions for Ada Lovelace <ada@lovelace.example>",
+        "Actions for Grace Hopper <grace@hopper.example>",
+        "Actions for alan@turing.example",
+    ] {
+        let person = find(window, label).expect(label);
+        assert!(person.geometry().height() >= 44.0, "{label}");
+    }
+    // So do the entries of their menu.
+    let grace = find(window, "Actions for Grace Hopper <grace@hopper.example>").unwrap();
+    click_at(window, &grace, 4.0);
+    let entry = find(window, "Add to contacts").expect("her menu");
+    assert!(entry.geometry().height() >= 44.0);
 }

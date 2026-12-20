@@ -254,6 +254,8 @@ component PersonMenu {
     // Whether it offers to save them, and whether a contact has them.
     in property <bool> offered;
     in property <bool> saved;
+    // On a phone, where the entries take a finger's size.
+    in property <bool> compact;
     callback copy-text(string);
     // Contacts shows their contact.
     callback contact-opened();
@@ -271,6 +273,7 @@ component PersonMenu {
 
     menu := PopupMenu {
         label: root.address;
+        compact: root.compact;
         entries: [
             { id: "contact", title: root.saved ? @tr("Open in contacts") : @tr("Add to contacts"), hidden: !root.offered },
             { id: "address", title: @tr("Copy email address"), group: 1 },
@@ -313,7 +316,8 @@ component MessageDetailPerson inherits FocusVisibleScope {
     // them.
     private property <length> text-width: min(label.preferred-width, root.width);
 
-    preferred-height: label.preferred-height;
+    // A finger's height on a phone.
+    preferred-height: root.compact ? max(label.preferred-height, LayoutMetrics.touch-target) : label.preferred-height;
     min-height: self.preferred-height;
     focus-on-tab-navigation: true;
     accessible-role: button;
@@ -349,9 +353,11 @@ component MessageDetailPerson inherits FocusVisibleScope {
     }
     label := Text {
         width: root.width;
+        height: root.height;
         text: root.person.text;
         color: root.color;
         font-size: TypeScale.secondary;
+        vertical-alignment: center;
         wrap: word-wrap;
         accessible-role: none;
     }
@@ -409,12 +415,17 @@ component MessageDetailRow inherits HorizontalLayout {
     callback open-menu-at(index: int, x: length, y: length);
     spacing: 12px;
 
-    Text {
-        width: 52px;
-        text: root.label;
-        color: root.label-color;
-        font-size: TypeScale.secondary;
-        vertical-alignment: top;
+    VerticalLayout {
+        // Level with the first person, whom a phone makes taller.
+        padding-top: root.compact && root.people.length > 0
+            ? max(0px, (LayoutMetrics.touch-target - row-label.preferred-height) / 2) : 0px;
+        row-label := Text {
+            width: 52px;
+            text: root.label;
+            color: root.label-color;
+            font-size: TypeScale.secondary;
+            vertical-alignment: top;
+        }
     }
     VerticalLayout {
         horizontal-stretch: 1;
@@ -643,6 +654,7 @@ component MessageDetailsPopup {
             address: root.menu-person.address;
             offered: root.menu-person.offered;
             saved: root.menu-person.saved;
+            compact: root.compact;
             copy-text(text) => { root.copy-text(text); }
             // Contacts takes the reader's place.
             contact-opened => { popup.close(); }
@@ -906,6 +918,7 @@ component ThreadMessageHeader inherits Rectangle {
         // The open message's sender, whom SenderContact is about.
         offered: root.selected && SenderContact.available;
         saved: SenderContact.saved;
+        compact: root.compact;
         copy-text(text) => { root.copy-text(text); }
     }
 
@@ -2406,6 +2419,7 @@ export component MailReadingPane inherits FocusScope {
                                                 secondary-text: root.secondary-text;
                                                 sender-height: root.thread-sender-height;
                                                 detail-height: root.thread-detail-height;
+                                                compact: root.compact;
                                                 copy-text(text) => { root.copy-to-clipboard(text); }
                                             }
 
